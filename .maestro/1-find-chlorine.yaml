@@ -1,0 +1,9 @@
+# Usability task 1 (Section 6.18): find the chlorine level.
+appId: edu.gatech.ezpool
+---
+- launchApp
+- assertVisible: "Free chlorine"
+- assertVisible:
+    text: "In range.*|Low|High"
+- assertVisible:
+    text: "as of .*"

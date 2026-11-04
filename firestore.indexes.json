@@ -1,0 +1,9 @@
+{
+  "indexes": [
+    { "collectionGroup": "doses", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "chem", "order": "ASCENDING" }, { "fieldPath": "ts", "order": "DESCENDING" }] },
+    { "collectionGroup": "doses", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "ts", "order": "DESCENDING" }] }
+  ],
+  "fieldOverrides": []
+}

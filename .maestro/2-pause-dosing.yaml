@@ -1,0 +1,12 @@
+# Usability task 2: pause dosing, then resume. Works from anywhere (constraint 1 allows pause remotely).
+appId: edu.gatech.ezpool
+---
+- launchApp
+- scrollUntilVisible:
+    element: "Pause dosing"
+- tapOn: "Pause dosing"
+- tapOn: "Pause"
+- assertVisible: "Dosing is paused. The device is still reading the water."
+- tapOn: "Resume dosing"
+- tapOn: "Resume"
+- assertNotVisible: "Dosing is paused. The device is still reading the water."

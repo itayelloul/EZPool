@@ -1,0 +1,13 @@
+# Usability task 3: log a test-kit result.
+appId: edu.gatech.ezpool
+---
+- launchApp
+- scrollUntilVisible:
+    element: "Add test"
+- tapOn: "Add test"
+- tapOn: "Result (ppm)"
+- inputText: "2.0"
+- hideKeyboard
+- assertVisible: "Sensor at that time"
+- tapOn: "Save test"
+- assertVisible: "Free chlorine"

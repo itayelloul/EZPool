@@ -1,0 +1,11 @@
+# Usability task 4: confirm a chlorine refill, with the safety reminder.
+appId: edu.gatech.ezpool
+---
+- launchApp
+- tapOn: "Supply"
+- assertVisible: "Before you refill"
+- tapOn: "I refilled the chlorine tank"
+- assertVisible:
+    text: ".*Never mix chlorine and acid.*"
+- tapOn: "Yes, I refilled it"
+- assertVisible: "About .* days left|No recent use"

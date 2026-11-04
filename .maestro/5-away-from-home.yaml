@@ -1,0 +1,15 @@
+# Acceptance 5: manual dose is disabled away from home (mock build's demo switch), pause still works.
+appId: edu.gatech.ezpool
+---
+- launchApp
+- scrollUntilVisible:
+    element: "Setup"
+- tapOn: "Setup"
+- scrollUntilVisible:
+    element: "Simulate away from home"
+- tapOn: "Simulate away from home"
+- scrollUntilVisible:
+    element: "Manual dose"
+    direction: UP
+- assertVisible: "Only on your home Wi-Fi"
+- tapOn: "Pause dosing"

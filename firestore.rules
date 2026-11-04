@@ -1,0 +1,82 @@
+rules_version = '2';
+
+// EZ Pool security rules (Build Plan Section 4.2).
+// - Owners read their own device and write only settings, supply, probe, name, tests and alert `seen`.
+// - The device signs in as its own Auth account carrying a `deviceId` custom claim (set at pairing). It writes
+//   status, readings and doses, and reads settings.
+// - There is no command collection and owners can never write doses: no remote dose path (constraint 1).
+// - Every writable map has a key allow-list, so no location field can be stored (constraint 3).
+// - Cloud Functions use the Admin SDK and bypass these rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isDevice(deviceId) { return signedIn() && request.auth.token.deviceId == deviceId; }
+    function isOwner(deviceId) {
+      return signedIn() && get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerUid == request.auth.uid;
+    }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    function validSettings(s) {
+      return s.keys().hasOnly(['poolGal', 'surface', 'fcTargetPpm', 'phTargetLow', 'phTargetHigh',
+                               'dailyChlorineLimitMl', 'pausedDosing', 'pumpGpm', 'capacityGal', 'updatedAt'])
+        && (!('poolGal' in s) || (s.poolGal is number && s.poolGal > 0 && s.poolGal <= 100000))
+        && (!('fcTargetPpm' in s) || (s.fcTargetPpm is number && s.fcTargetPpm >= 0 && s.fcTargetPpm <= 10))
+        && (!('pausedDosing' in s) || s.pausedDosing is bool);
+    }
+    function validSupply(s) {
+      return s.keys().hasOnly(['chlorine', 'acid'])
+        && (!('chlorine' in s) || s.chlorine.keys().hasOnly(['lastRefill', 'pumpedSinceRefillMl']))
+        && (!('acid' in s) || s.acid.keys().hasOnly(['lastRefill', 'pumpedSinceRefillMl']));
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'displayName', 'createdAt', 'fcmTokens', 'notifyPush',
+                                                 'notifyEmail', 'quietStartMin', 'quietEndMin', 'tz']);
+    }
+
+    match /devices/{deviceId} {
+      allow read: if isOwner(deviceId) || isDevice(deviceId);
+      // Pairing is done by a Cloud Function; clients never create or delete devices.
+      allow create, delete: if false;
+      allow update: if (isOwner(deviceId)
+                         && changed().hasOnly(['settings', 'supply', 'probe', 'name'])
+                         && validSettings(request.resource.data.get('settings', {}))
+                         && validSupply(request.resource.data.get('supply', {}))
+                         && request.resource.data.get('probe', {}).keys().hasOnly(['phInstalled', 'fcInstalled']))
+                    || (isDevice(deviceId) && changed().hasOnly(['status', 'fwVersion']));
+
+      match /readings/{readingId} {
+        allow read: if isOwner(deviceId);
+        allow create: if isDevice(deviceId)
+          && request.resource.data.keys().hasOnly(['sampleTs', 'fc', 'ph', 'tempF', 'flowOk', 'fcRaw', 'phV']);
+        allow update, delete: if false;
+      }
+      match /doses/{doseId} {
+        allow read: if isOwner(deviceId);
+        allow create: if isDevice(deviceId);
+        allow update: if isDevice(deviceId) && changed().hasOnly(['fcAfter', 'phAfter']);
+        allow delete: if false;
+      }
+      match /tests/{testId} {
+        allow read: if isOwner(deviceId);
+        allow create: if isOwner(deviceId)
+          && request.resource.data.keys().hasOnly(['ts', 'kind', 'value', 'method', 'photoUrl',
+                                                   'sensorValueAtTest', 'delta', 'calibrated'])
+          && request.resource.data.kind in ['fc', 'ph', 'temp'];
+        allow update, delete: if false;
+      }
+      match /alerts/{alertId} {
+        allow read: if isOwner(deviceId);
+        allow update: if isOwner(deviceId) && changed().hasOnly(['seen']);
+        allow create, delete: if false;
+      }
+      match /rollups/{day} {
+        allow read: if isOwner(deviceId);
+        allow write: if false;
+      }
+    }
+  }
+}
