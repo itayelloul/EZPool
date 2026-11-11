@@ -6,14 +6,12 @@ import { Button, Field, HomeOnlyNotice, Row, Segmented } from '../components/For
 import { Pill } from '../components/Pill';
 import { useData } from '../data/DataProvider';
 import type { Chem, DeviceSettings, Surface } from '../data/types';
-import { useActions, useDevice, useDoses, useLatestReading } from '../hooks/data';
+import { useActions, useDevice } from '../hooks/data';
 import { useHomeNetwork } from '../hooks/useHomeNetwork';
-import { useNow } from '../hooks/useNow';
 import { INSTRUMENT, exportTimingLog } from '../instrumentation/timing';
-import { ago } from '../lib/display';
+import { ago, settingsDelivery } from '../lib/display';
 import { fmtFlOz } from '../lib/format';
-import { SPEC, defaultPumpGpm } from '../lib/formulas';
-import { previewManualDose } from '../lib/manualDose';
+import { SPEC } from '../lib/formulas';
 import { parseNumber, validateSettings } from '../lib/validation';
 import { refusalText } from '../net/local';
 import { colors, font, space } from '../theme';
@@ -80,7 +78,7 @@ export default function SetupScreen() {
           <Segmented label="Surface" value={surface} options={SURFACES} onChange={v => { setSurface(v); setSaved(false); }} />
           <Field label="Pool pump flow (gpm, optional)" value={form.pumpGpm} onChangeText={set('pumpGpm')} keyboardType="decimal-pad"
             error={errors.pumpGpm}
-            hint={`Improves the mixing estimate. If empty the device assumes ${Math.round(defaultPumpGpm(patch.poolGal ?? settings.poolGal))} gpm (8 hour turnover).`} />
+            hint="Helps the device judge how fast chemicals mix in. If empty, the device estimates it from the pool volume." />
           <Field label="Chlorine tank size (gallons)" value={form.capacityGal} onChangeText={set('capacityGal')} keyboardType="decimal-pad"
             error={errors.capacityGal} />
         </Card>
@@ -96,7 +94,7 @@ export default function SetupScreen() {
             keyboardType="number-pad" error={errors.dailyChlorineLimitMl}
             hint={patch.dailyChlorineLimitMl ? `${fmtFlOz(patch.dailyChlorineLimitMl)} a day at most.` : undefined} />
           <Button title={saved && !dirty ? 'Saved' : 'Save settings'} onPress={save} disabled={!dirty || Object.keys(errors).length > 0} />
-          {device.hasPendingWrites && <Text style={styles.muted}>Waiting to sync. The device gets the change when you are back online.</Text>}
+          <SettingsDelivery pendingWrites={device.hasPendingWrites} rev={settings.rev} applied={status.settingsRevApplied} />
         </Card>
 
         <ManualDose settings={settings} flowOk={status.flowOk} />
@@ -118,20 +116,32 @@ export default function SetupScreen() {
   );
 }
 
+function SettingsDelivery(a: { pendingWrites: boolean; rev?: number; applied?: number }) {
+  const state = settingsDelivery(a);
+  return (
+    <View style={styles.delivery} accessibilityLiveRegion="polite">
+      <Pill tone={state === 'applied' ? 'ok' : 'neutral'}
+        text={state === 'applied' ? 'Applied on the device' : state === 'syncing' ? 'Waiting to sync' : 'Sent, waiting for the device'} />
+      <Text style={styles.muted}>
+        {state === 'applied' ? 'The device doses from these settings.'
+          : state === 'syncing' ? 'The device gets the change when you are back online.'
+          : 'The device picks up changes at its next check. It keeps dosing from its previous settings until then.'}
+      </Text>
+    </View>
+  );
+}
+
+/** Manual dose request. The controller runs every safety check and decides; the app only shows its answer. */
 function ManualDose({ settings, flowOk }: { settings: DeviceSettings; flowOk: boolean }) {
   const home = useHomeNetwork();
-  const reading = useLatestReading();
-  const doses = useDoses('all', 100);
-  const now = useNow(5000);
   const [chem, setChem] = useState<Chem>('chlorine');
   const [mlText, setMlText] = useState('');
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<string | null>(null);
   const ml = parseNumber(mlText);
-  const preview = ml != null && ml > 0 && !reading.loading && !doses.loading ? previewManualDose({
-    chem, ml, settings, fc: reading.data?.fc ?? null, doses: doses.data ?? [], nowMs: now,
-    onHomeNetwork: home.state === 'home', flowOk,
-  }) : null;
+  const valid = ml != null && Number.isInteger(ml) && ml > 0;
+  // Known device state, shown as a heads-up only. The device still has the final say.
+  const notes = [!flowOk && 'no_flow', settings.pausedDosing && 'paused'].filter((r): r is string => !!r);
 
   async function send() {
     if (!home.device || ml == null) return;
@@ -151,17 +161,15 @@ function ManualDose({ settings, flowOk }: { settings: DeviceSettings; flowOk: bo
       <Segmented value={chem} options={[{ value: 'chlorine', label: 'Chlorine' }, { value: 'acid', label: 'Acid' }]}
         onChange={c => { setChem(c); setAnswer(null); }} />
       <Field label="Amount (mL)" value={mlText} onChangeText={t => { setMlText(t); setAnswer(null); }} keyboardType="number-pad"
-        editable={home.state === 'home'}
-        hint={preview?.deltaPpm != null ? `About +${preview.deltaPpm.toFixed(1)} ppm chlorine once mixed (${fmtFlOz(ml!)}).` : undefined} />
-      {preview && preview.reasons.filter(r => r !== 'not_on_home_network').map(r => (
-        <Text key={r} style={styles.warn}>{refusalText(r)}</Text>
-      ))}
-      <Button title={`Dose ${chem}`} onPress={send} busy={busy} disabled={!preview?.allowed}
+        editable={home.state === 'home'} error={mlText && !valid ? 'Enter a whole number of mL.' : null}
+        hint={valid ? `${fmtFlOz(ml)}.` : undefined} />
+      {home.state === 'home' && notes.map(r => <Text key={r} style={styles.warn}>{refusalText(r)}</Text>)}
+      <Button title={`Dose ${chem}`} onPress={send} busy={busy} disabled={home.state !== 'home' || !valid}
         accessibilityHint="The controller checks every safety rule again before it doses" />
       {answer && <Text style={styles.body} accessibilityLiveRegion="polite">{answer}</Text>}
       <Text style={styles.muted}>
-        The controller re-checks flow, the 30 minute gap between chemicals, the {SPEC.fcOverdoseLimitPpm} ppm limit and the daily
-        limit before it doses.
+        The controller checks flow, the 30 minute gap between chemicals, the {SPEC.fcOverdoseLimitPpm} ppm limit and the daily
+        limit before it doses, and tells you if it refuses.
       </Text>
     </Card>
   );
@@ -206,5 +214,6 @@ const styles = StyleSheet.create({
   muted: { fontSize: font.small, color: colors.textMuted, lineHeight: 18 },
   body: { fontSize: font.body, color: colors.text, lineHeight: 21 },
   warn: { fontSize: font.small, color: colors.warn },
+  delivery: { gap: space.xs },
   value: { fontSize: font.body, fontWeight: '600', color: colors.text },
 });

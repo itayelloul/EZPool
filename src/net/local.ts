@@ -3,41 +3,61 @@
  * Manual doses, calibration and the weather location go ONLY here, straight to the device, never through the cloud
  * (constraints 1 and 3). The device re-checks every safety rule and is the only authority; the app shows its answer.
  */
-import type { Chem, DosingState } from '../data/types';
+import type { Chem, DosingState, TestMethod } from '../data/types';
 import { signRequest } from './hmac';
 
 export interface LocalStatus {
+  /** Device-computed readings (the device applies its own calibration). */
   fc: number | null;
   ph: number | null;
-  /** pH probe voltage at the Uno ADC in mV (DFRobot_PH scale), for calibration. */
+  /** pH probe voltage at the Uno ADC in mV, shown for reference during calibration. */
   phMv: number | null;
   tempF: number | null;
   flowOk: boolean;
   dosingState: DosingState;
   /** Active pH calibration step on the device, if any. */
   phCalStep: PhCalStep | null;
+  /** During a buffer step, the device's own check: does the probe read like that buffer and has it settled? */
+  phCalState: PhCalState | null;
 }
 
 export type PhCalStep = 'enter' | 'buffer7' | 'buffer4' | 'save' | 'cancel';
+export type PhCalState = 'ready' | 'buffer_mismatch' | 'not_stable';
 /** buffer7/buffer4 without capture tell the device which buffer the probe is in; with capture: true it records the
  *  settled voltage. */
-export type PhCalRequest = { step: PhCalStep; capture?: boolean } | { step: 'onepoint'; test: number };
-export type FcCalRequest = { mode: 'onepoint'; test: number } | { mode: 'twopoint'; c0: number; c2: number };
+export type PhCalRequest = { step: PhCalStep; capture?: boolean };
+
+/**
+ * Recalibrate a sensor to the owner's manual test. The app sends the test as measured; the device works out and
+ * stores its own correction so its readings match the test (docs/firmware-interface.md, section 3.2).
+ */
+export interface MatchTestRequest {
+  kind: 'fc' | 'ph';
+  /** The owner's test-kit result: ppm for fc, pH units for ph. */
+  test: number;
+  /** When the water sample was taken, Unix ms. The device compares against its own reading at that time. */
+  testTs: number;
+  /** The logged sensor value at testTs as the app saw it, for the device's sanity check and the log. */
+  sensorAtTest: number | null;
+  method: TestMethod;
+}
 
 /** Device answer. Refusal reasons use the dose reason codes where they apply (skipped_no_flow, ...). */
 export interface LocalResult {
   accepted: boolean;
   reasons: string[];
   message?: string;
-  /** Calibration results, when a step returns them. */
-  v7?: number; v4?: number; m?: number; o?: number;
+  /** pH calibration results, when a step returns them. slopePct is the electrode slope, percent of ideal. */
+  v7?: number; v4?: number; slopePct?: number;
+  /** match-test: the sensor's reading after the device applied the correction. */
+  readingAfter?: number;
 }
 
 export interface LocalDevice {
   status(): Promise<LocalStatus>;
   dose(req: { chem: Chem; ml: number }): Promise<LocalResult>;
   calPh(req: PhCalRequest): Promise<LocalResult>;
-  calFc(req: FcCalRequest): Promise<LocalResult>;
+  matchTest(req: MatchTestRequest): Promise<LocalResult>;
   setLocation(lat: number, lon: number): Promise<LocalResult>;
 }
 
@@ -79,7 +99,7 @@ export function createHttpLocalDevice(opts: {
     status: () => call<LocalStatus>('GET', '/api/status', undefined, STATUS_TIMEOUT_MS),
     dose: async req => result(await call('POST', '/api/dose', req)),
     calPh: async req => result(await call('POST', '/api/cal/ph', req)),
-    calFc: async req => result(await call('POST', '/api/cal/fc', req)),
+    matchTest: async req => result(await call('POST', '/api/cal/match-test', req)),
     setLocation: async (lat, lon) => result(await call('POST', '/api/location', { lat, lon })),
   };
 }
@@ -112,7 +132,7 @@ export function refusalText(reason: string): string {
     skipped_30min_gap: 'The other chemical was dosed less than 30 minutes ago.',
     within_30_min_of_acid: 'Acid was dosed less than 30 minutes ago.',
     within_30_min_of_chlorine: 'Chlorine was dosed less than 30 minutes ago.',
-    no_reading: 'There is no recent chlorine reading to check this dose against.',
+    no_reading: 'The device has no reading from that time to compare with your test.',
     invalid_volume: 'That volume is outside what the device will pump in one dose.',
     calibration_incomplete: 'Capture both buffers before saving.',
     wrong_step: 'The device was on a different calibration step. Cancel and start again.',
@@ -127,6 +147,7 @@ export function refusalText(reason: string): string {
     bad_signature: 'The device did not recognise this phone. Pair it again.',
     buffer_mismatch: 'The reading does not match that buffer. Check the probe is in the right solution.',
     not_stable: 'The reading is still settling. Wait a few seconds and try again.',
+    test_out_of_range: 'That test result is too far from the sensor for the device to correct. Retest, or use the Calibration screen.',
   };
   return map[reason] ?? `The device said: ${reason}.`;
 }

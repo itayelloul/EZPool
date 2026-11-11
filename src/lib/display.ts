@@ -54,3 +54,13 @@ export function fmtMinuteOfDay(min: number): string {
   const d = new Date(2000, 0, 1, Math.floor(m / 60), m % 60);
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
+
+/**
+ * Whether the owner's pool specs have reached the controller. The device stores them in EEPROM and echoes
+ * settings.rev in status.settingsRevApplied; it doses from what it has stored.
+ */
+export function settingsDelivery(a: { pendingWrites: boolean; rev?: number; applied?: number }): 'syncing' | 'waiting' | 'applied' {
+  if (a.pendingWrites) return 'syncing';
+  if (a.rev == null) return 'applied'; // settings written before revisions existed
+  return a.applied != null && a.applied >= a.rev ? 'applied' : 'waiting';
+}

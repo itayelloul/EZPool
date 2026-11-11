@@ -1,18 +1,25 @@
 /**
  * Mock controller LAN API over the mock data, so Add Test, Calibration and manual dose work in the demo.
- * It plays the firmware's part: it re-checks every safety rule before a manual dose, exactly as the device must.
+ * It plays the firmware's part: it re-checks every safety rule before a manual dose, judges the pH buffers, computes
+ * the electrode slope, and corrects its own readings to match an owner test, exactly as the device must.
  */
+import { DAY, MIN, SPEC } from '../lib/formulas';
 import {
-  DAY, MIN, SPEC, chlorineDoseMl, defaultPumpGpm, fcRiseFromMl, mixingTimeMin, classifyPhBuffer, pendingPpm, phFromVoltage,
-} from '../lib/formulas';
+  chlorineDoseMl, classifyPhBuffer, defaultPumpGpm, fcRiseFromMl, mixingTimeMin, pendingPpm, phFromVoltage,
+  phSlopeEfficiency,
+} from '../data/mock/firmwareModel';
 import type { MockDb } from '../data/mock/generate';
 import type { createMockSource } from '../data/mock/mockSource';
-import { LocalUnreachable, type LocalDevice, type LocalResult, type LocalStatus, type PhCalStep } from './local';
+import {
+  LocalUnreachable, type LocalDevice, type LocalResult, type LocalStatus, type PhCalState, type PhCalStep,
+} from './local';
 
 /** Probe voltage for a pH with the DFRobot_PH defaults (inverse of phFromVoltage). */
 export const mvForPh = (ph: number) => 1500 + ((7 - ph) * 532) / 3;
 const BUFFER_MV = { buffer7: 1508, buffer4: 2027 } as const;
 const SETTLE_MS = 6000;
+/** The device refuses to match a test this far from its reading; that needs a real calibration. */
+const MATCH_LIMIT = { fc: 3, ph: 0.5 } as const;
 
 export function createMockLocalDevice(
   source: ReturnType<typeof createMockSource>, opts: { now?: () => number; latencyMs?: number } = {},
@@ -23,7 +30,8 @@ export function createMockLocalDevice(
   let calStep: PhCalStep | null = null;
   let stepAt = 0;
   const captured: { v7?: number; v4?: number } = {};
-  let fcCal = { m: 1, o: 0 };
+  /** Corrections the device applies to its raw readings after matching owner tests. */
+  const offset = { fc: 0, ph: 0 };
   const latencyMs = opts.latencyMs ?? 120; // simulated LAN round trip
   const latency = () => (latencyMs > 0 ? new Promise(r => setTimeout(r, latencyMs)) : Promise.resolve());
   const guard = async () => { await latency(); if (!reachable) throw new LocalUnreachable(); };
@@ -31,6 +39,13 @@ export function createMockLocalDevice(
   const no = (...reasons: string[]): LocalResult => ({ accepted: false, reasons });
   const db = (): MockDb => source.db;
   const last = () => db().readings[db().readings.length - 1];
+
+  function calState(): PhCalState | null {
+    if (calStep !== 'buffer7' && calStep !== 'buffer4') return null;
+    const v = probeMv();
+    if (v == null || classifyPhBuffer(v) !== (calStep === 'buffer7' ? 7 : 4)) return 'buffer_mismatch';
+    return now() - stepAt < SETTLE_MS ? 'not_stable' : 'ready';
+  }
 
   function probeMv(): number | null {
     const r = last();
@@ -54,9 +69,13 @@ export function createMockLocalDevice(
       await guard();
       const r = last();
       const { status } = db().device;
+      const mv = probeMv();
+      // In a buffer the device reports the pH it converts from the probe voltage; otherwise its corrected reading.
+      const inBuffer = calStep === 'buffer7' || calStep === 'buffer4';
       return {
-        fc: r ? r.fc * fcCal.m + fcCal.o : null, ph: r?.ph ?? null, phMv: probeMv(), tempF: r?.tempF ?? null,
-        flowOk: status.flowOk, dosingState: status.dosingState, phCalStep: calStep,
+        fc: r ? r.fc + offset.fc : null, ph: inBuffer && mv != null ? phFromVoltage(mv) : r ? r.ph + offset.ph : null,
+        phMv: mv, tempF: r?.tempF ?? null,
+        flowOk: status.flowOk, dosingState: status.dosingState, phCalStep: calStep, phCalState: calState(),
       };
     },
 
@@ -97,19 +116,14 @@ export function createMockLocalDevice(
 
     async calPh(req) {
       await guard();
-      if (req.step === 'onepoint') {
-        source.deviceUpdate(m => { m.device.status.lastCalibrationPh = now(); });
-        return ok({ message: `pH offset set from your test (${req.test.toFixed(2)}).` });
-      }
       if (req.step === 'enter') { calStep = 'enter'; return ok(); }
       if (req.step === 'cancel') { calStep = null; return ok(); }
       if (req.step === 'buffer7' || req.step === 'buffer4') {
         if ('capture' in req && req.capture) {
           if (calStep !== req.step) return no('wrong_step');
+          const state = calState();
+          if (state !== 'ready') return no(state ?? 'wrong_step');
           const v = probeMv()!;
-          // The device is the authority on buffer match and stability too.
-          if (classifyPhBuffer(v) !== (req.step === 'buffer7' ? 7 : 4)) return no('buffer_mismatch');
-          if (now() - stepAt < SETTLE_MS) return no('not_stable');
           if (req.step === 'buffer7') captured.v7 = v; else captured.v4 = v;
           return ok(req.step === 'buffer7' ? { v7: v } : { v4: v });
         }
@@ -120,21 +134,27 @@ export function createMockLocalDevice(
       if (captured.v7 == null || captured.v4 == null) return no('calibration_incomplete');
       const { v7, v4 } = captured;
       calStep = null;
-      source.deviceUpdate(m => { m.device.status.lastCalibrationPh = now(); });
-      return ok({ v7, v4, message: `Saved. Buffer 7 reads ${phFromVoltage(v7, v7, v4).toFixed(2)}.` });
+      const tempF = last()?.tempF;
+      const slopePct = Math.round(phSlopeEfficiency(v7, v4, tempF != null ? (tempF - 32) / 1.8 : 25) * 100);
+      offset.ph = 0; // a two-buffer calibration replaces any offset from matched tests
+      source.deviceUpdate(m => { m.device.status = { ...m.device.status, lastCalibrationPh: now(), phSlopePct: slopePct }; });
+      return ok({ v7, v4, slopePct, message: `Saved. Buffer 7 reads ${phFromVoltage(v7, v7, v4).toFixed(2)}.` });
     },
 
-    async calFc(req) {
+    async matchTest(req) {
       await guard();
-      const r = last();
-      if (req.mode === 'onepoint') {
-        if (!r) return no('no_reading');
-        fcCal = { m: fcCal.m, o: fcCal.o + (req.test - (r.fc * fcCal.m + fcCal.o)) };
-      } else {
-        return no('twopoint_needs_reference_readings');
-      }
-      source.deviceUpdate(m => { m.device.status.lastCalibrationFc = now(); });
-      return ok({ m: fcCal.m, o: fcCal.o });
+      // The device compares the test with its own reading nearest the sample time (here: the logged readings).
+      const near = [...db().readings].reverse().find(x => Math.abs(x.sampleTs - req.testTs) <= 30 * MIN);
+      if (!near) return no('no_reading');
+      const current = (req.kind === 'fc' ? near.fc : near.ph) + offset[req.kind];
+      const diff = req.test - current;
+      if (Math.abs(diff) > MATCH_LIMIT[req.kind]) return no('test_out_of_range');
+      offset[req.kind] += diff;
+      source.deviceUpdate(m => {
+        m.device.status = { ...m.device.status, [req.kind === 'fc' ? 'lastCalibrationFc' : 'lastCalibrationPh']: now() };
+      });
+      const after = (req.kind === 'fc' ? last()!.fc : last()!.ph) + offset[req.kind];
+      return ok({ readingAfter: after, message: `The ${req.kind === 'fc' ? 'chlorine sensor' : 'pH probe'} now matches your test.` });
     },
 
     async setLocation() {

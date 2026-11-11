@@ -1,6 +1,6 @@
 /**
  * Deterministic pool + controller simulation for mock data (Build Plan Section 8 Phase 1).
- * It plays the role of the firmware: every dosing decision goes through lib/formulas so the mock dose log
+ * It plays the role of the firmware: every dosing decision goes through firmwareModel.ts so the mock dose log
  * looks like what the device will write. Same seed and same start time give the same data.
  *
  * Scripted events (relative to the start of today, local time):
@@ -8,10 +8,10 @@
  *  - night before 3 days ago: 1.3 ppm extra overnight chlorine loss (algae_overnight_drop alert)
  *  - 2 days ago 10:00: forecast-based pre-dose (preemptive_heat)
  */
+import { DAY, HOUR, MIN, SPEC, algaeWarning } from '../../lib/formulas';
 import {
-  DAY, HOUR, MIN, SPEC, acidDoseMl, algaeWarning, chlorineDoseMl, chlorineStrengthAfterDays, defaultPumpGpm,
-  mixingTimeMin, planChlorineDeltaPpm,
-} from '../../lib/formulas';
+  acidDoseMl, chlorineDoseMl, chlorineStrengthAfterDays, defaultPumpGpm, mixingTimeMin, planChlorineDeltaPpm,
+} from './firmwareModel';
 import type { Alert, Dose, DeviceSettings, ReasonCode, Reading } from '../types';
 
 const STEP = SPEC.sampleIntervalMin * MIN;
@@ -77,6 +77,12 @@ export class PoolSimulator {
 
   private noise(amp: number) { return (this.rand() * 2 - 1) * amp; }
   private id(prefix: string, tMs: number) { return `${prefix}-${tMs}-${this.seq++}`; }
+
+  /** Bin strength the device reports in status.binStrengthPct (Section 6.6). */
+  binStrengthPct(tMs: number) {
+    return chlorineStrengthAfterDays(SPEC.chlorineStrengthFreshPct, Math.max(0, tMs - this.chlorineRefillMs) / DAY, 82);
+  }
+  chlorineRefilled(tMs: number) { this.chlorineRefillMs = tMs; }
 
   pumpOn(tMs: number) {
     if (tMs >= this.events.flowLossFrom && tMs < this.events.flowLossTo) return false;
@@ -179,7 +185,7 @@ export class PoolSimulator {
       }
     }
 
-    const strength = chlorineStrengthAfterDays(SPEC.chlorineStrengthFreshPct, (tMs - this.chlorineRefillMs) / DAY, 82);
+    const strength = this.binStrengthPct(tMs);
     let delta = planChlorineDeltaPpm(reading.fc, settings.fcTargetPpm, this.fcUnmixed);
     let reason: ReasonCode = this.fcUnmixed > 0.05 ? 'below_target_pending_considered' : 'below_target';
     if (tMs === this.events.preemptiveAt) { delta = Math.max(delta, 0.5); reason = 'preemptive_heat'; }
@@ -212,7 +218,7 @@ export class PoolSimulator {
     this.fcUnmixed += delta;
     this.lastChlorineMs = tMs;
     this.todayClMl += ml;
-    const d = this.done(tMs, 'chlorine', ml, reason, reading, pending);
+    const d = { ...this.done(tMs, 'chlorine', ml, reason, reading, pending), expectedFcRisePpm: round(delta, 2) };
     if (reason === 'preemptive_heat') {
       d.forecastNote = 'A hot, sunny day is forecast, so the device added a little chlorine this morning to stay ahead of it.';
     }

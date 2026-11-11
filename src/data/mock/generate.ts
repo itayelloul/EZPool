@@ -22,7 +22,7 @@ export const MOCK_UID = 'demo-owner';
 
 export const DEFAULT_SETTINGS: DeviceSettings = {
   poolGal: 15000, surface: 'plaster', fcTargetPpm: 2.0, phTargetLow: SPEC.phTarget[0], phTargetHigh: SPEC.phTarget[1],
-  dailyChlorineLimitMl: 4000, pausedDosing: false, pumpGpm: 75, capacityGal: SPEC.chlorineTankGal, updatedAt: 0,
+  dailyChlorineLimitMl: 4000, pausedDosing: false, pumpGpm: 75, capacityGal: SPEC.chlorineTankGal, updatedAt: 0, rev: 1,
 };
 
 export function generateMockDb(deviceId: string, nowMs: number, opts: { days?: number; seed?: number } = {}): MockDb {
@@ -83,6 +83,7 @@ export function generateMockDb(deviceId: string, nowMs: number, opts: { days?: n
       chlorineLow: capacity - mlToGal(chlorinePumped) <= SPEC.chlorineReserveGal,
       acidLow: false, fcSensorOk: true, phSensorOk: true, binTempF: 84,
       lastCalibrationPh: startOfLocalDay(nowMs) - 18 * DAY + 10 * HOUR,
+      settingsRevApplied: settings.rev, binStrengthPct: round1(sim.binStrengthPct(end)), phSlopePct: 97,
     },
     supply: {
       chlorine: { lastRefill: chlorineRefill, pumpedSinceRefillMl: chlorinePumped },
@@ -99,3 +100,5 @@ export function generateMockDb(deviceId: string, nowMs: number, opts: { days?: n
 
   return { device, readings, doses, alerts, tests, user, sim, simTs: end };
 }
+
+const round1 = (v: number) => Math.round(v * 10) / 10;

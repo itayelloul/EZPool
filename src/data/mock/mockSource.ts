@@ -3,6 +3,8 @@
  * and a timer keeps the simulation running every 15 minutes of wall time so live screens update.
  * setOnline(false) behaves like Firestore offline: no device data arrives, owner writes apply locally and are
  * flagged hasPendingWrites, and everything syncs when it comes back online.
+ * Like the real controller, the mock device picks up a settings change a moment later and echoes settings.rev in
+ * status.settingsRevApplied, so Setup can show the owner's specs reached the device.
  */
 import { SPEC, MIN } from '../../lib/formulas';
 import type { DataSource, DoseFilter, SnapshotMeta, Unsubscribe } from '../source';
@@ -11,6 +13,8 @@ import { computeRollups } from '../../lib/rollups';
 import { MockDb, generateMockDb } from './generate';
 
 const STEP = SPEC.sampleIntervalMin * MIN;
+/** How long the mock device takes to store new settings in EEPROM and acknowledge them. */
+export const MOCK_SETTINGS_APPLY_MS = 1500;
 
 /** opts.empty: a newly paired device with no history yet (empty-state testing and demos). */
 export function createMockSource(deviceId: string, opts: { nowMs?: number; tick?: boolean; empty?: boolean } = {}): DataSource & {
@@ -40,6 +44,17 @@ export function createMockSource(deviceId: string, opts: { nowMs?: number; tick?
     return () => { clearTimeout(t); listeners.delete(run); };
   };
   const own = (id: string) => id === deviceId;
+  let applyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The device stores the latest settings and acknowledges the revision (only reachable while online). */
+  const scheduleApply = () => {
+    if (applyTimer) clearTimeout(applyTimer);
+    applyTimer = setTimeout(() => {
+      applyTimer = null;
+      if (!online || db.device.status.settingsRevApplied === db.device.settings.rev) return;
+      db.device.status = { ...db.device.status, settingsRevApplied: db.device.settings.rev };
+      emit();
+    }, MOCK_SETTINGS_APPLY_MS);
+  };
 
   function advanceTo(tMs: number) {
     if (!online) return; // the device keeps dosing, but nothing reaches the app
@@ -59,6 +74,7 @@ export function createMockSource(deviceId: string, opts: { nowMs?: number; tick?
       db.device.status = {
         ...db.device.status, lastSeen: t, flowOk: db.sim.pumpOn(t),
         dosingState: db.device.settings.pausedDosing ? 'paused' : 'running',
+        binStrengthPct: Math.round(db.sim.binStrengthPct(t) * 10) / 10,
       };
       db.simTs = t;
       changed = true;
@@ -78,10 +94,10 @@ export function createMockSource(deviceId: string, opts: { nowMs?: number; tick?
     setOnline(next: boolean) {
       if (next === online) return;
       online = next;
-      if (online) { pendingWrites = 0; advanceTo(Date.now()); }
+      if (online) { pendingWrites = 0; advanceTo(Date.now()); scheduleApply(); }
       emit();
     },
-    dispose: () => { if (timer) clearInterval(timer); listeners.clear(); },
+    dispose: () => { if (timer) clearInterval(timer); if (applyTimer) clearTimeout(applyTimer); listeners.clear(); },
 
     watchDevice: (id, cb) => watch(() => (own(id) ? (JSON.parse(JSON.stringify(db.device)) as typeof db.device) : null), cb),
     watchLatestReading: (id, cb) =>
@@ -100,15 +116,18 @@ export function createMockSource(deviceId: string, opts: { nowMs?: number; tick?
 
     async updateSettings(id, patch) {
       if (!own(id)) return;
+      // The Firestore source writes rev with FieldValue.increment(1) so concurrent saves still count up.
       write(() => {
-        db.device.settings = { ...db.device.settings, ...patch, updatedAt: Date.now() };
+        db.device.settings = { ...db.device.settings, ...patch, updatedAt: Date.now(), rev: (db.device.settings.rev ?? 0) + 1 };
         db.device.status.dosingState = db.device.settings.pausedDosing ? 'paused' : 'running';
       });
+      scheduleApply();
     },
     async markRefilled(id, chem: Chem) {
       if (!own(id)) return;
       write(() => {
         db.device.supply[chem] = { lastRefill: Date.now(), pumpedSinceRefillMl: 0 };
+        if (chem === 'chlorine') db.sim.chlorineRefilled(Date.now());
         db.device.status[chem === 'chlorine' ? 'chlorineLow' : 'acidLow'] = false;
       });
     },

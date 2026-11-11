@@ -192,6 +192,17 @@ test('Supply offers to pause dosing before a refill', async () => {
 });
 
 /** Lets the mock controller's simulated network latency elapse. */
+test('Home asks for a pH calibration when the last one is over a month old, and not before', async () => {
+  const { source } = await renderWithMock(<HomeScreen />);
+  await flush();
+  expect(screen.queryByText('Calibrate the pH probe')).toBeNull(); // mock calibrated 18 days ago
+  await act(() => {
+    (source as ReturnType<typeof createMockSource>).deviceUpdate(m => { m.device.status.lastCalibrationPh = NOW - 40 * 86_400_000; });
+  });
+  expect(screen.getByText('Calibrate the pH probe')).toBeTruthy();
+  expect(screen.getByText(/last calibrated over a month ago/)).toBeTruthy();
+});
+
 const settle = () => act(async () => { await jest.advanceTimersByTimeAsync(400); });
 /** Press, then let state updates from the controller's answer land. */
 async function pressAndSettle(el: Parameters<typeof fireEvent.press>[0]) {
@@ -199,21 +210,42 @@ async function pressAndSettle(el: Parameters<typeof fireEvent.press>[0]) {
   await settle();
 }
 
-test('Add Test compares with the sensor, flags drift, calibrates at home and logs the test', async () => {
-  const { source } = await renderWithMock(<AddTestScreen />);
+test('Add Test: a second drift miss this week recommends recalibrating, and the device matches the test', async () => {
+  const { source, mockLocal } = await renderWithMock(<AddTestScreen />);
   await settle();
   const db = (source as ReturnType<typeof createMockSource>).db;
   const sensor = db.readings[db.readings.length - 1].fc;
+  const matchTest = jest.spyOn(mockLocal, 'matchTest');
+  // The mock already has one drifting chlorine test from yesterday, so this is the second miss.
   await fireEvent.changeText(screen.getByLabelText('Result (ppm)'), (sensor + 0.8).toFixed(1));
+  await settle();
   expect(screen.getByText('Outside tolerance (±0.5 ppm)')).toBeTruthy();
-  expect(screen.getByText(/Retest with a fresh sample/)).toBeTruthy();
-  await fireEvent(screen.getByLabelText('Calibrate sensor to this result'), 'valueChange', true);
+  expect(screen.getByText(/disagreed with the chlorine sensor twice this week/)).toBeTruthy();
+  expect(screen.getByText('Recalibration recommended')).toBeTruthy();
+  expect(screen.getByLabelText('Calibrate sensor to this result').props.value).toBe(true); // pre-selected
   const before = db.tests.length;
   await pressAndSettle(screen.getByRole('button', { name: 'Save test' }));
   expect(db.tests).toHaveLength(before + 1);
   expect(db.tests[db.tests.length - 1]).toMatchObject({ kind: 'fc', method: 'dpd', calibrated: true, sensorValueAtTest: expect.any(Number) });
   expect(db.device.status.lastCalibrationFc).toBeDefined();
+  // The app sends the test as measured; the device works out its own correction.
+  expect(matchTest).toHaveBeenCalledWith(expect.objectContaining({
+    kind: 'fc', test: Number((sensor + 0.8).toFixed(1)), sensorAtTest: expect.any(Number), method: 'dpd',
+  }));
   expect(router.back).toHaveBeenCalled();
+});
+
+test('Add Test: a single small miss asks for a retest and does not pre-select calibration', async () => {
+  const { source } = await renderWithMock(<AddTestScreen />);
+  await settle();
+  const db = (source as ReturnType<typeof createMockSource>).db;
+  await act(() => { (source as ReturnType<typeof createMockSource>).deviceUpdate(m => { m.tests = []; }); }); // no earlier misses
+  const sensor = db.readings[db.readings.length - 1].fc;
+  await fireEvent.changeText(screen.getByLabelText('Result (ppm)'), (sensor + 0.7).toFixed(1));
+  await settle();
+  expect(screen.getByText(/Retest with a fresh sample/)).toBeTruthy();
+  expect(screen.queryByText('Recalibration recommended')).toBeNull();
+  expect(screen.getByLabelText('Calibrate sensor to this result').props.value).toBe(false);
 });
 
 test('Add Test rejects out-of-range values', async () => {
@@ -235,9 +267,15 @@ test('Setup validates settings and saves them', async () => {
   await fireEvent.changeText(screen.getByLabelText('Chlorine target (ppm)'), '2.5');
   await fireEvent.changeText(screen.getByLabelText('Pool volume (gallons)'), '22000');
   expect(screen.getByText(/designed for 5,000 to 20,000 gallons/)).toBeTruthy();
+  expect(screen.getByText('Applied on the device')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Save settings' }));
   await settle();
-  expect(db.device.settings).toMatchObject({ fcTargetPpm: 2.5, poolGal: 22000 });
+  expect(db.device.settings).toMatchObject({ fcTargetPpm: 2.5, poolGal: 22000, rev: 2 });
+  // The specs go to the device through settings; Setup shows when the device has stored them.
+  expect(screen.getByText('Sent, waiting for the device')).toBeTruthy();
+  await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+  expect(db.device.status.settingsRevApplied).toBe(2);
+  expect(screen.getByText('Applied on the device')).toBeTruthy();
 });
 
 test('acceptance 5: manual dose works at home and is disabled away; the device has the final say', async () => {
@@ -246,7 +284,8 @@ test('acceptance 5: manual dose works at home and is disabled away; the device h
   await settle(); // the manual dose card subscribes once settings have loaded
   const db = (source as ReturnType<typeof createMockSource>).db;
   await fireEvent.changeText(screen.getByLabelText('Amount (mL)'), '100');
-  expect(screen.getByText(/About \+0\.2 ppm chlorine once mixed/)).toBeTruthy();
+  expect(screen.queryByText(/ppm chlorine once mixed/)).toBeNull(); // no app-side dose math: the device decides
+  expect(screen.getByText('3.4 fl oz.')).toBeTruthy();
   await pressAndSettle(screen.getByRole('button', { name: 'Dose chlorine' }));
   expect(screen.getByText('Dosing 100 mL of chlorine.')).toBeTruthy();
   expect(db.doses[db.doses.length - 1]).toMatchObject({ manual: true, ml: 100 });

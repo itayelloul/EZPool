@@ -39,3 +39,13 @@ test('the location form cannot persist or sync what it is given (constraint 3)',
   expect(imports.filter(i => /data\/|hooks\/|storage|secure-store|firebase|instrumentation|cache/i.test(i))).toEqual([]);
   expect(read(LOCAL_CLIENT)).toMatch(/setLocation: async \(lat, lon\) => result\(await call\('POST', '\/api\/location'/);
 });
+
+test('dosing and calibration math stays on the device: only the mock device may use firmwareModel', () => {
+  // The Arduino computes every dose and applies its own calibration. The reference model of that math is for the
+  // mock device (which stands in for the Arduino) and the firmware port, never for app screens, hooks or functions.
+  const MOCK_DEVICE = [path.join(ROOT, 'src', 'data', 'mock') + path.sep, path.join(ROOT, 'src', 'net', 'mockLocal.ts')];
+  const functionsSrc = walk(path.join(ROOT, 'functions', 'src'));
+  for (const f of [...files, ...functionsSrc].filter(x => !MOCK_DEVICE.some(m => x.startsWith(m)))) {
+    expect([f, /from ['"][^'"]*firmwareModel['"]/.test(read(f))]).toEqual([f, false]);
+  }
+});

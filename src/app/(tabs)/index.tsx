@@ -12,11 +12,13 @@ import type { Alert } from '../../data/types';
 import { useActions, useAlerts, useDevice, useDoses, useLatestReading } from '../../hooks/data';
 import { useConnection } from '../../hooks/useConnection';
 import { useNow } from '../../hooks/useNow';
+import { useRecalibration } from '../../hooks/useRecalibration';
 import { useTank } from '../../hooks/useSupply';
 import { NEAR_EDGE, ago, clockTime, countdown, fcBand } from '../../lib/display';
 import { confirmAction } from '../../lib/confirm';
 import { fmtTempF } from '../../lib/format';
 import { SPEC, nextCheckMs, readingAgeMin } from '../../lib/formulas';
+import { needsRecalibration, recalReasonText } from '../../lib/recalibration';
 import { recordReadingDisplayed, useScreenTiming } from '../../instrumentation/timing';
 import { colors, font, radius, space } from '../../theme';
 
@@ -34,6 +36,7 @@ export default function HomeScreen() {
   const chlorine = useTank('chlorine');
   const acid = useTank('acid');
   const { updateSettings } = useActions();
+  const recal = useRecalibration();
   const conn = useConnection(device, now);
   useScreenTiming('home', {
     hasData: !!device.data && reading.data !== undefined, fromCache: device.fromCache || reading.fromCache,
@@ -123,6 +126,17 @@ export default function HomeScreen() {
           </View>
         </Card>
       </Pressable>
+
+      {recal && (['ph', 'fc'] as const).filter(k => needsRecalibration(recal[k])).map(k => (
+        <Pressable key={k} accessibilityRole="button"
+          onPress={() => router.push(k === 'ph' ? '/calibration' : '/add-test')}
+          accessibilityHint={k === 'ph' ? 'Opens pH calibration' : 'Opens add test'}>
+          <Card title={recal[k].level === 'replace' ? 'Replace the pH probe' : k === 'ph' ? 'Calibrate the pH probe' : 'Calibrate the chlorine sensor'}>
+            {recal[k].reasons.map(r => <Text key={r} style={styles.body}>{recalReasonText(k, r)}</Text>)}
+            <Text style={styles.muted}>The device keeps dosing from the sensor until you do.</Text>
+          </Card>
+        </Pressable>
+      ))}
 
       {lastDose && (
         <Card title="Last dose" right={<Link href="/dose-log" style={styles.link}>Dose log</Link>}>

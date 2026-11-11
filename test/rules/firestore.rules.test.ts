@@ -6,7 +6,7 @@
 import {
   assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, increment, setDoc, updateDoc } from 'firebase/firestore';
 import fs from 'fs';
 import path from 'path';
 
@@ -49,6 +49,13 @@ test('only the owner can read the device', async () => {
 test('owner can pause dosing from anywhere (settings write)', async () => {
   await assertSucceeds(updateDoc(doc(alice(), 'devices', DEV), { 'settings.pausedDosing': true }));
   await assertFails(updateDoc(doc(bob(), 'devices', DEV), { 'settings.pausedDosing': true }));
+});
+
+test('owner saves count up settings.rev; only the device acknowledges it', async () => {
+  await assertSucceeds(updateDoc(doc(alice(), 'devices', DEV), { 'settings.poolGal': 16000, 'settings.rev': increment(1) }));
+  await assertFails(updateDoc(doc(alice(), 'devices', DEV), { 'settings.rev': 'two' }));
+  await assertFails(updateDoc(doc(alice(), 'devices', DEV), { 'status.settingsRevApplied': 1 }));
+  await assertSucceeds(updateDoc(doc(device(), 'devices', DEV), { 'status.settingsRevApplied': 1 }));
 });
 
 test('owner cannot write status or ownership', async () => {

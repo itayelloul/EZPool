@@ -89,11 +89,16 @@ export const onTestCreate = onDocumentCreated('devices/{deviceId}/tests/{testId}
     .where('ts', '>=', ts(tMs - ALERT_RULES.driftEscalationWindowMs)).get())
     .docs.filter(d => d.id !== snap.id && d.get('kind') === t.kind)
     .map(d => ({ ts: toMs(d.get('ts')), value: Number(d.get('value')), sensorValueAtTest: d.get('sensorValueAtTest') ?? null }));
-  const result = evaluateTest({ ts: tMs, kind: t.kind, value: Number(t.value) }, readings, earlier);
+  const status = (await db.doc(`devices/${deviceId}`).get()).get('status') as Record<string, unknown> | undefined;
+  const lastCal = toMs(status?.[t.kind === 'fc' ? 'lastCalibrationFc' : 'lastCalibrationPh']);
+  const result = evaluateTest({ ts: tMs, kind: t.kind, value: Number(t.value) }, readings, earlier,
+    Number.isNaN(lastCal) ? undefined : lastCal);
   await snap.ref.update({
     sensorValueAtTest: result.sensor, delta: result.sensor == null ? null : Number(t.value) - result.sensor,
   });
-  await act(deviceId, result);
+  // The owner had the device recalibrate to this test, so the sensor now matches it: close any drift alert.
+  if (t.calibrated) await act(deviceId, { raise: [], resolve: [t.kind === 'fc' ? 'sensor_drift_fc' : 'sensor_drift_ph'] });
+  else await act(deviceId, result);
 });
 
 /** Dose written by the device: add to the tank's pumped volume (Section 6.7) and flag blocked overdoses. */

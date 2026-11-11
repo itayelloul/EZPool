@@ -41,8 +41,8 @@ describe('readings', () => {
   });
 
   test('chlorine added during the gap counts toward the loss (Table B-3)', () => {
-    // 400 mL in 15,000 gal is about 0.88 ppm, so an apparent 0.6 ppm drop is really about 1.5 ppm consumed.
-    const dose = { id: 'd', ts: HOUR, chem: 'chlorine' as const, ml: 400, status: 'done' as const, reason: 'below_target' as const, manual: false };
+    // The device expected 400 mL to add about 0.88 ppm, so an apparent 0.6 ppm drop is really about 1.5 ppm consumed.
+    const dose = { id: 'd', ts: HOUR, chem: 'chlorine' as const, ml: 400, expectedFcRisePpm: 0.88, status: 'done' as const, reason: 'below_target' as const, manual: false };
     expect(keys(evaluateReading(r(7 * HOUR, 2.4), [r(0, 3.0)], settings))).not.toContain('algae_overnight_drop');
     expect(keys(evaluateReading(r(7 * HOUR, 2.4), [r(0, 3.0)], settings, [dose]))).toContain('algae_overnight_drop');
   });

@@ -6,9 +6,9 @@
  * Copy rule (Section 5.4): say what happened, what the device is doing, and what the owner should do.
  */
 import {
-  DAY, HOUR, MIN, SPEC, algaeWarning, driftDetected, fcRiseFromMl, galToL, inQuietHours, phProbeLife, sensorAt,
-  shouldNotify, type Severity,
+  DAY, HOUR, MIN, SPEC, algaeWarning, galToL, inQuietHours, phProbeLife, sensorAt, shouldNotify, type Severity,
 } from '../shared/formulas';
+import { RECAL_RULES, driftLevel } from '../shared/recalibration';
 import type { AlertKey, DeviceSettings, DeviceStatus, Dose, OwnerTest, Reading } from '../shared/types';
 
 /** Thresholds the report does not give. PROPOSED: the team confirms each one. */
@@ -26,7 +26,7 @@ export const ALERT_RULES = {
   /** One-off event alerts (algae, drift, blocked overdose) close themselves after this long. */
   eventAlertTtlMs: DAY,
   /** A second drift exceedance within this window escalates "retest" to "recalibrate" (Section 6.10). */
-  driftEscalationWindowMs: 7 * DAY,
+  driftEscalationWindowMs: RECAL_RULES.driftRepeatWindowMs,
   /** Early pH probe notice at 5 of 6 months (Section 6.12, PROPOSED). */
   probeEarlyNoticeUsed: 5 / 6,
 };
@@ -83,8 +83,8 @@ export function evaluateReading(
 
   const prev = previous[0];
   if (prev && (reading.sampleTs - prev.sampleTs > ALERT_RULES.pumpStopGapMs || !prev.flowOk)) {
-    const strength = SPEC.chlorineStrengthFreshPct; // fresh strength overstates the credit, so fewer false alarms
-    const added = chlorineBetween.reduce((s, d) => s + fcRiseFromMl(d.ml, settings.poolGal, strength), 0);
+    // Credit chlorine added during the gap with the rise the device itself expected from each dose.
+    const added = chlorineBetween.reduce((s, d) => s + (d.expectedFcRisePpm ?? 0), 0);
     if (algaeWarning(prev.fc, reading.fc, added)) {
       const drop = prev.fc + added - reading.fc;
       out.raise.push({
@@ -148,19 +148,21 @@ export function expiredEventAlerts(active: { key: AlertKey; ts: number }[], nowM
  * Drift check (Section 6.10). The sensor value is re-derived from logged readings, not trusted from the app.
  * @param readings readings around the test time, ascending
  * @param earlierTests this owner's tests of the same kind in the escalation window, excluding this one
+ * @param lastCalibrationMs the sensor's last calibration (status.lastCalibrationFc/Ph); earlier tests no longer count
  */
 export function evaluateTest(
   test: Pick<OwnerTest, 'ts' | 'kind' | 'value'>, readings: Reading[], earlierTests: Pick<OwnerTest, 'ts' | 'value' | 'sensorValueAtTest'>[],
+  lastCalibrationMs?: number,
 ): AlertActions & { sensor: number | null } {
   if (test.kind === 'temp') return { ...none(), sensor: null };
   const kind = test.kind;
   const key: AlertKey = kind === 'fc' ? 'sensor_drift_fc' : 'sensor_drift_ph';
   const sensor = sensorAt(readings.map(r => ({ tMs: r.sampleTs, v: kind === 'fc' ? r.fc : r.ph })), test.ts);
   if (sensor == null) return { ...none(), sensor };
-  if (!driftDetected(kind, sensor, test.value)) return { raise: [], resolve: [key], sensor };
-
-  const repeat = earlierTests.some(t => test.ts - t.ts <= ALERT_RULES.driftEscalationWindowMs
-    && t.sensorValueAtTest != null && driftDetected(kind, t.sensorValueAtTest, t.value));
+  // Same rule the app uses to decide recalibration (src/lib/recalibration.ts).
+  const level = driftLevel(kind, [{ ts: test.ts, value: test.value, sensorValueAtTest: sensor }, ...earlierTests], lastCalibrationMs).level;
+  if (level === 'ok') return { raise: [], resolve: [key], sensor };
+  const repeat = level === 'recalibrate';
   const name = kind === 'fc' ? 'chlorine sensor' : 'pH probe';
   const fmt = (v: number) => (kind === 'fc' ? `${v.toFixed(1)} ppm` : `pH ${v.toFixed(2)}`);
   return {

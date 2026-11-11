@@ -19,10 +19,12 @@ service cloud.firestore {
 
     function validSettings(s) {
       return s.keys().hasOnly(['poolGal', 'surface', 'fcTargetPpm', 'phTargetLow', 'phTargetHigh',
-                               'dailyChlorineLimitMl', 'pausedDosing', 'pumpGpm', 'capacityGal', 'updatedAt'])
+                               'dailyChlorineLimitMl', 'pausedDosing', 'pumpGpm', 'capacityGal', 'updatedAt', 'rev'])
         && (!('poolGal' in s) || (s.poolGal is number && s.poolGal > 0 && s.poolGal <= 100000))
         && (!('fcTargetPpm' in s) || (s.fcTargetPpm is number && s.fcTargetPpm >= 0 && s.fcTargetPpm <= 10))
-        && (!('pausedDosing' in s) || s.pausedDosing is bool);
+        && (!('pausedDosing' in s) || s.pausedDosing is bool)
+        // rev counts owner saves; the device echoes it in status.settingsRevApplied once stored in EEPROM.
+        && (!('rev' in s) || (s.rev is int && s.rev >= 0));
     }
     function validSupply(s) {
       return s.keys().hasOnly(['chlorine', 'acid'])

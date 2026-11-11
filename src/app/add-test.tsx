@@ -1,14 +1,15 @@
 import { useNetInfo } from '@react-native-community/netinfo';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Card } from '../components/Card';
 import { Button, Field, HomeOnlyNotice, Row, Segmented } from '../components/Form';
 import { Pill } from '../components/Pill';
 import type { TestKind, TestMethod } from '../data/types';
-import { useActions, useReadings } from '../hooks/data';
+import { useActions, useDevice, useReadings, useTests } from '../hooks/data';
 import { useHomeNetwork } from '../hooks/useHomeNetwork';
 import { DAY, MIN, driftDetected, sensorAt } from '../lib/formulas';
+import { needsRecalibration, recalReasonText, recalibrationCheck } from '../lib/recalibration';
 import { refusalText } from '../net/local';
 import { validateTest } from '../lib/validation';
 import { colors, font, space } from '../theme';
@@ -33,6 +34,8 @@ export default function AddTestScreen() {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
   const readings = useReadings(DAY);
+  const tests = useTests(7 * DAY);
+  const device = useDevice();
   const home = useHomeNetwork();
   const { addTest } = useActions();
   const net = useNetInfo();
@@ -44,7 +47,17 @@ export default function AddTestScreen() {
   const sensor = sensorAt((readings.data ?? []).map(r => ({ tMs: r.sampleTs, v: r[field] })), testTs);
   const delta = value != null && sensor != null ? value - sensor : null;
   const drift = kind !== 'temp' && value != null && sensor != null ? driftDetected(kind, sensor, value) : null;
+  // Would recalibration be needed once this test is logged? (the one sensor decision the app makes)
+  const recal = kind !== 'temp' && value != null && device.data ? recalibrationCheck({
+    kind, nowMs: Date.now(),
+    tests: [...(tests.data ?? []).filter(t => t.kind === kind), { ts: testTs, value, sensorValueAtTest: sensor }],
+    lastCalibrationMs: kind === 'fc' ? device.data.status.lastCalibrationFc : device.data.status.lastCalibrationPh,
+  }) : null;
+  const driftReason = recal?.reasons.find(r => r === 'drift' || r === 'drift_repeated');
+  const recommend = recal != null && driftReason === 'drift_repeated' && needsRecalibration(recal);
   const canCalibrate = kind !== 'temp' && home.state === 'home' && value != null && sensor != null;
+  // Pre-select calibration when the check says it is needed; the owner can still turn it off.
+  useEffect(() => { if (recommend && canCalibrate) setCalibrate(true); }, [recommend, canCalibrate]);
   const fmt = (v: number) => `${v.toFixed(DIGITS[kind])}${UNIT[kind] ? ` ${UNIT[kind]}` : ''}`;
 
   async function save() {
@@ -54,9 +67,8 @@ export default function AddTestScreen() {
     let message: string | null = null;
     try {
       if (calibrate && canCalibrate && home.device) {
-        const r = kind === 'fc'
-          ? await home.device.calFc({ mode: 'onepoint', test: value })
-          : await home.device.calPh({ step: 'onepoint', test: value });
+        // Send the test as measured; the device works out its own correction to match it.
+        const r = await home.device.matchTest({ kind, test: value, testTs, sensorAtTest: sensor, method });
         calibrated = r.accepted;
         message = r.accepted ? 'The sensor was calibrated to your result.' : r.reasons.map(refusalText).join(' ');
       }
@@ -100,7 +112,7 @@ export default function AddTestScreen() {
                 <Pill text={drift ? `Outside tolerance (±${kind === 'fc' ? '0.5 ppm' : '0.1'})` : 'Within tolerance'}
                   tone={drift ? 'warn' : 'ok'} />
               )}
-              {drift && <Text style={styles.muted}>Retest with a fresh sample. If it still differs, calibrate the sensor.</Text>}
+              {driftReason && <Text style={styles.muted}>{recalReasonText(kind as 'fc' | 'ph', driftReason)}</Text>}
             </>
           )}
           <Text style={styles.muted}>Your result is always saved and shown on the Trends charts.</Text>
@@ -108,16 +120,16 @@ export default function AddTestScreen() {
 
         {kind !== 'temp' && (
           <Card title="Calibrate">
+            {recommend && <Pill text="Recalibration recommended" tone="warn" />}
             <HomeOnlyNotice state={home.state} what="Sensor calibration" onRetry={home.recheck} />
             <Row label="Calibrate sensor to this result">
               <Switch value={calibrate && canCalibrate} onValueChange={setCalibrate} disabled={!canCalibrate}
                 accessibilityLabel="Calibrate sensor to this result" />
             </Row>
-            {kind === 'ph' && (
-              <Text style={styles.muted}>
-                This shifts the pH reading to match your test. The two-buffer calibration on the Calibration screen is more accurate.
-              </Text>
-            )}
+            <Text style={styles.muted}>
+              Sends your result to the controller, which adjusts its {kind === 'fc' ? 'chlorine' : 'pH'} readings to match it.
+              {kind === 'ph' ? ' The two-buffer calibration on the Calibration screen is more accurate.' : ''}
+            </Text>
           </Card>
         )}
 

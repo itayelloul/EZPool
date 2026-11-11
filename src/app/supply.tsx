@@ -6,7 +6,7 @@ import { useActions, useDevice } from '../hooks/data';
 import { useTank } from '../hooks/useSupply';
 import { confirmAction } from '../lib/confirm';
 import { fmtFlOz } from '../lib/format';
-import { DAY, SPEC, chlorineStrengthAfterDays, mlToGal } from '../lib/formulas';
+import { mlToGal } from '../lib/formulas';
 import { colors, font, radius, space } from '../theme';
 
 const SAFETY = [
@@ -32,10 +32,8 @@ export default function SupplyScreen() {
     );
   };
 
-  const strength = chlorine.tank && device.data
-    ? chlorineStrengthAfterDays(SPEC.chlorineStrengthFreshPct, Math.max(0, (Date.now() - chlorine.tank.lastRefill) / DAY),
-      device.data.status.binTempF ?? 82)
-    : null;
+  // Bin strength is the device's own estimate (status.binStrengthPct); the app only shows it.
+  const strength = device.data?.status.binStrengthPct ?? null;
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
