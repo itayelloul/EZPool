@@ -61,7 +61,9 @@ protocol (one text line per message, 9600 baud) is in the comment at the top of 
 - Needs a development build (BLE is native code): `npx eas-cli@latest build --profile development-ble --platform ios`
   (or `android`), or locally `EXPO_PUBLIC_DATA_SOURCE=ble npx expo run:ios --device`. Then run `npm run start:ble`
   (the dev build loads its JavaScript from this server, so the variable must be set here too) and open the dev build.
-  It does not run in Expo Go or on web.
+  It does not run in Expo Go.
+- On a laptop: `npm run web:ble` runs the web app against the real controller through Chrome / Edge Web Bluetooth
+  (`src/net/bleLink.web.ts`). Step by step for teammates: `docs/run-on-laptop.md`.
 - Upload the sketch with the Arduino IDE (open `firmware/ez_pool_final/ez_pool_final.ino`, board Arduino Uno) or
   `arduino-cli upload -p <port> --fqbn arduino:avr:uno firmware/ez_pool_final` after `npm run build:firmware`.
   Unplug the HM-10's TXD wire first; it shares the Uno's USB serial pins. The sketch keeps the settings and pH

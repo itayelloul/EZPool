@@ -42,6 +42,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "web:ble": "node scripts/web-ble.js",
     "test": "jest",
     "typecheck": "tsc --noEmit",
     "test:rules": "scripts/with-java21.sh firebase emulators:exec --only firestore --project demo-ezpool \"jest --config jest.rules.config.js\"",
