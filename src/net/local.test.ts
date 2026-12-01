@@ -1,49 +1,12 @@
-import { createHmac } from 'crypto';
 import { HOUR } from '../lib/formulas';
 import { createMockSource } from '../data/mock/mockSource';
-import { LocalUnreachable, createHomeNetworkChecker, createHttpLocalDevice, type LocalDevice } from './local';
+import { LocalUnreachable, refusalText } from './local';
 import { createMockLocalDevice } from './mockLocal';
 
-describe('HTTP client', () => {
-  test('signs time, method, path and body with the device secret', async () => {
-    const calls: { url: string; init: RequestInit }[] = [];
-    const fetchImpl = (async (url: string, init: RequestInit) => {
-      calls.push({ url, init });
-      return { status: 200, json: async () => ({ accepted: true }) };
-    }) as unknown as typeof fetch;
-    const dev = createHttpLocalDevice({ lanIp: '192.168.1.42', secret: async () => 'k', fetchImpl, now: () => 1000 });
-    expect(await dev.dose({ chem: 'chlorine', ml: 300 })).toEqual({ accepted: true, reasons: [] });
-    const { url, init } = calls[0];
-    expect(url).toBe('http://192.168.1.42/api/dose');
-    const h = init.headers as Record<string, string>;
-    expect(h['X-EZ-Ts']).toBe('1000');
-    expect(h['X-EZ-Sig']).toBe(createHmac('sha256', 'k').update('1000\nPOST /api/dose\n{"chem":"chlorine","ml":300}').digest('hex'));
-  });
-
-  test('401 becomes a bad_signature refusal; network failure is LocalUnreachable', async () => {
-    const unauthorized = (async () => ({ status: 401, json: async () => ({}) })) as unknown as typeof fetch;
-    const dev = createHttpLocalDevice({ lanIp: 'x', secret: async () => 'k', fetchImpl: unauthorized });
-    expect((await dev.calPh({ step: 'enter' })).reasons).toEqual(['bad_signature']);
-    const down = (async () => { throw new TypeError('Network request failed'); }) as unknown as typeof fetch;
-    await expect(createHttpLocalDevice({ lanIp: 'x', secret: async () => 'k', fetchImpl: down }).status())
-      .rejects.toBeInstanceOf(LocalUnreachable);
-  });
-});
-
-test('home check: needs Wi-Fi and an answer, cached for 10 s', async () => {
-  let t = 0;
-  let up = true;
-  const status = jest.fn(async () => { if (!up) throw new LocalUnreachable(); return {} as never; });
-  const dev = { status } as unknown as LocalDevice;
-  const check = createHomeNetworkChecker(() => t);
-  expect(await check(false, dev, 'a')).toBe(false);
-  expect(await check(true, dev, 'a')).toBe(true);
-  up = false;
-  t = 5000;
-  expect(await check(true, dev, 'a')).toBe(true); // cached
-  t = 11_000;
-  expect(await check(true, dev, 'a')).toBe(false);
-  expect(status).toHaveBeenCalledTimes(2);
+test('every Bluetooth firmware refusal has plain-language text', () => {
+  const firmware = ['no_settings', 'paused', 'locked_out', 'pump_busy', 'mixing', 'cl_sensor', 'ph_sensor', 'cl_too_high',
+    'ph_too_low', 'ml_range', 'test_range', 'too_far', 'pump_running', 'too_close_to_other_point', 'sec_0_to_30'];
+  for (const r of firmware) expect([r, refusalText(r)]).not.toEqual([r, `The device said: ${r}.`]);
 });
 
 describe('mock controller enforces the device rules', () => {

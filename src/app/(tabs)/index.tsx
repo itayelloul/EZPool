@@ -1,5 +1,5 @@
 import { Link, router } from 'expo-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AlertCard } from '../../components/AlertCard';
 import { Card } from '../../components/Card';
@@ -10,6 +10,7 @@ import { TankCard } from '../../components/TankCard';
 import { LoadError } from '../../components/StatusNotices';
 import type { Alert } from '../../data/types';
 import { useActions, useAlerts, useDevice, useDoses, useLatestReading } from '../../hooks/data';
+import { useBle } from '../../hooks/useBle';
 import { useConnection } from '../../hooks/useConnection';
 import { useNow } from '../../hooks/useNow';
 import { useTank } from '../../hooks/useSupply';
@@ -35,6 +36,8 @@ export default function HomeScreen() {
   const acid = useTank('acid');
   const { updateSettings } = useActions();
   const conn = useConnection(device, now);
+  const ble = useBle();
+  const [actionError, setActionError] = useState<string | null>(null);
   useScreenTiming('home', {
     hasData: !!device.data && reading.data !== undefined, fromCache: device.fromCache || reading.fromCache,
   });
@@ -69,16 +72,22 @@ export default function HomeScreen() {
   const lastDose = doses.data?.find(d => d.status === 'done');
   const forecast = doses.data?.find(d => d.reason.startsWith('preemptive_') && d.forecastNote) ?? null;
   const paused = settings.pausedDosing;
+  const lockedOut = !!ble && status.dosingState === 'blocked' && status.settingsOnDevice !== false && !paused;
 
+  const send = (pausedDosing: boolean) => {
+    setActionError(null);
+    updateSettings({ pausedDosing }).catch((e: Error) => setActionError(e.message));
+  };
   const togglePause = () => {
     confirmAction(
       paused ? 'Resume dosing?' : 'Pause dosing?',
       paused
         ? 'The device will go back to dosing on its own.'
         : 'The device will stop adding chemicals until you resume. It keeps reading the water.',
-      paused ? 'Resume' : 'Pause', () => updateSettings({ pausedDosing: !paused }), !paused,
+      paused ? 'Resume' : 'Pause', () => send(!paused), !paused,
     );
   };
+  const connect = () => { ble?.connect().catch(() => undefined); };
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -87,12 +96,33 @@ export default function HomeScreen() {
           <AlertCard alert={alert} banner />
         </Pressable>
       )}
-      {conn.banner && <Card><Text style={styles.warnText} accessibilityRole="alert">{conn.banner}</Text></Card>}
+      {conn.banner && (
+        <Card>
+          <Text style={styles.warnText} accessibilityRole="alert">{conn.banner}</Text>
+          {ble && ble.link !== 'connected' && (
+            <Pressable style={[styles.button, styles.connect]} onPress={connect} disabled={ble.link === 'connecting'}
+              accessibilityRole="button" accessibilityState={{ disabled: ble.link === 'connecting' }}>
+              <Text style={styles.buttonText}>{ble.link === 'connecting' ? 'Connecting…' : 'Connect'}</Text>
+            </Pressable>
+          )}
+        </Card>
+      )}
+      {lockedOut && (
+        <Card>
+          <Text style={styles.warnText}>A pump is locked out. Fix the cause, then resume dosing to clear it.</Text>
+          <Pressable style={[styles.button, styles.connect]} onPress={() => send(false)} accessibilityRole="button">
+            <Text style={styles.buttonText}>Resume dosing</Text>
+          </Pressable>
+        </Card>
+      )}
+      {actionError && <Card><Text style={styles.warnText} accessibilityRole="alert">{actionError}</Text></Card>}
       <LoadError error={device.error ?? reading.error} what="the latest data" hasData />
       {!r && (
         <Card>
           <Text style={styles.body}>
-            No readings yet. The device sends its first reading within 15 minutes of detecting water flow.
+            {ble
+              ? 'No readings yet. The controller sends one every 15 seconds while this phone is connected.'
+              : 'No readings yet. The device sends its first reading within 15 minutes of detecting water flow.'}
           </Text>
         </Card>
       )}
@@ -110,19 +140,22 @@ export default function HomeScreen() {
             low={settings.phTargetLow} high={settings.phTargetHigh} min={6.8} max={8.2} near={NEAR_EDGE.ph} />
         </View>
         <View style={styles.inline}>
-          <Text style={styles.body}>Water {r ? fmtTempF(r.tempF) : '--'}</Text>
-          <Pill text={status.flowOk ? 'Circulating' : 'No flow'} tone={status.flowOk ? 'ok' : 'warn'} />
+          <Text style={styles.body}>Water {r?.tempF != null ? fmtTempF(r.tempF) : '--'}</Text>
+          {!ble && <Pill text={status.flowOk ? 'Circulating' : 'No flow'} tone={status.flowOk ? 'ok' : 'warn'} />}
         </View>
       </Card>
 
-      <Pressable onPress={() => router.push('/supply')} accessibilityRole="button" accessibilityHint="Opens supply and refill">
-        <Card title="Supply">
-          <View style={styles.gauges}>
-            {chlorine.tank && <TankCard tank={chlorine.tank} compact />}
-            {acid.tank && <TankCard tank={acid.tank} compact />}
-          </View>
-        </Card>
-      </Pressable>
+      {/* The Bluetooth controller has no tanks or level sensors, so there is nothing to estimate. */}
+      {!ble && (
+        <Pressable onPress={() => router.push('/supply')} accessibilityRole="button" accessibilityHint="Opens supply and refill">
+          <Card title="Supply">
+            <View style={styles.gauges}>
+              {chlorine.tank && <TankCard tank={chlorine.tank} compact />}
+              {acid.tank && <TankCard tank={acid.tank} compact />}
+            </View>
+          </Card>
+        </Pressable>
+      )}
 
       {lastDose && (
         <Card title="Last dose" right={<Link href="/dose-log" style={styles.link}>Dose log</Link>}>
@@ -150,7 +183,8 @@ export default function HomeScreen() {
 
       <View style={styles.footer}>
         <Text style={styles.muted}>
-          {!status.flowOk ? 'Waiting for water flow'
+          {ble ? (conn.live ? 'Updates every 15 s' : 'Updates paused while disconnected')
+            : !status.flowOk ? 'Waiting for water flow'
             : !conn.live || !r ? 'Next check: unknown while disconnected'
               : nextCheckMs(r.sampleTs) > now ? `Next check in ${countdown(nextCheckMs(r.sampleTs) - now)}` : 'Checking now…'}
         </Text>
@@ -180,6 +214,7 @@ const styles = StyleSheet.create({
   primary: { backgroundColor: colors.primary },
   primaryText: { color: colors.primaryText, fontWeight: '600', fontSize: font.body },
   buttonText: { color: colors.primary, fontWeight: '600', fontSize: font.body },
+  connect: { flex: 0, marginTop: 8 },
   footer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   link: { color: colors.primary, fontWeight: '600', fontSize: font.body },
   setupLink: { alignSelf: 'center', paddingVertical: space.sm },

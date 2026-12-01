@@ -51,3 +51,29 @@ export function describeConnection(i: {
       return { state, label: 'Connected', tone: 'ok', banner: null, live: true };
   }
 }
+
+/** The Bluetooth firmware sends a reading every 15 s; two missed ones plus slack means the data is no longer live. */
+export const BLE_STALE_MS = 40_000;
+
+/** Bluetooth build: there is no cloud, so "live" means connected and hearing from the controller. */
+export function describeBleConnection(i: {
+  link: 'disconnected' | 'connecting' | 'connected'; lastSeenMs: number | null; nowMs: number; error: string | null;
+}): ConnectionView {
+  const last = i.lastSeenMs ? ` Last update ${ago(i.nowMs, i.lastSeenMs)}.` : '';
+  if (i.link === 'connecting') {
+    return { state: 'connecting', label: 'Connecting…', tone: 'neutral', live: false, banner: `Connecting to the controller over Bluetooth.${last}` };
+  }
+  if (i.link === 'disconnected') {
+    return {
+      state: 'offline', label: 'Not connected', tone: 'bad', live: false,
+      banner: `${i.error ? `${i.error} ` : ''}Not connected to the controller, so this is the data saved on this phone.${last} ${CONTINUES}`,
+    };
+  }
+  if (i.lastSeenMs == null || i.nowMs - i.lastSeenMs > BLE_STALE_MS) {
+    return {
+      state: 'delayed', label: 'No recent data', tone: 'warn', live: false,
+      banner: `Connected, but the controller has not sent anything ${i.lastSeenMs ? `since ${ago(i.nowMs, i.lastSeenMs)}` : 'yet'}. ${CONTINUES}`,
+    };
+  }
+  return { state: 'online', label: 'Connected', tone: 'ok', live: true, banner: null };
+}

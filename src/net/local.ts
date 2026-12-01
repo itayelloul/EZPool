@@ -1,10 +1,9 @@
 /**
- * Home-network client for the controller's LAN API (Build Plan Section 4.4, docs/firmware-interface.md).
- * Manual doses, calibration and the weather location go ONLY here, straight to the device, never through the cloud
- * (constraints 1 and 3). The device re-checks every safety rule and is the only authority; the app shows its answer.
+ * The controller's local commands: manual doses and calibration. They go ONLY straight to the device while the phone
+ * is connected to it over Bluetooth (src/net/bleLocal.ts; src/net/mockLocal.ts in the demo), never through the cloud
+ * (constraint 1). The device re-checks every safety rule and is the only authority; the app shows its answer.
  */
 import type { Chem, DosingState } from '../data/types';
-import { signRequest } from './hmac';
 
 export interface LocalStatus {
   fc: number | null;
@@ -38,68 +37,10 @@ export interface LocalDevice {
   dose(req: { chem: Chem; ml: number }): Promise<LocalResult>;
   calPh(req: PhCalRequest): Promise<LocalResult>;
   calFc(req: FcCalRequest): Promise<LocalResult>;
-  setLocation(lat: number, lon: number): Promise<LocalResult>;
 }
 
 export class LocalUnreachable extends Error {
-  constructor(message = 'The controller did not answer on the home network.') { super(message); }
-}
-
-export const STATUS_TIMEOUT_MS = 1500;
-const COMMAND_TIMEOUT_MS = 8000;
-
-/** Signed HTTP client. Headers: X-EZ-Ts (ms) and X-EZ-Sig = HMAC-SHA256(secret, canonical request). */
-export function createHttpLocalDevice(opts: {
-  lanIp: string; secret: () => Promise<string>; fetchImpl?: typeof fetch; now?: () => number;
-}): LocalDevice {
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const now = opts.now ?? Date.now;
-  async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = COMMAND_TIMEOUT_MS): Promise<T> {
-    const text = body === undefined ? '' : JSON.stringify(body);
-    const ts = now();
-    const sig = signRequest(await opts.secret(), ts, method, path, text);
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-      const res = await fetchImpl(`http://${opts.lanIp}${path}`, {
-        method, body: text || undefined, signal: ctrl.signal,
-        headers: { 'Content-Type': 'application/json', 'X-EZ-Ts': String(ts), 'X-EZ-Sig': sig },
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.status === 401) return { accepted: false, reasons: ['bad_signature'], message: json.message } as T;
-      return json as T;
-    } catch (e) {
-      throw new LocalUnreachable(e instanceof Error && e.name === 'AbortError' ? undefined : String(e));
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  const result = (r: Partial<LocalResult>): LocalResult => ({ accepted: r.accepted === true, reasons: r.reasons ?? [], ...r });
-  return {
-    status: () => call<LocalStatus>('GET', '/api/status', undefined, STATUS_TIMEOUT_MS),
-    dose: async req => result(await call('POST', '/api/dose', req)),
-    calPh: async req => result(await call('POST', '/api/cal/ph', req)),
-    calFc: async req => result(await call('POST', '/api/cal/fc', req)),
-    setLocation: async (lat, lon) => result(await call('POST', '/api/location', { lat, lon })),
-  };
-}
-
-/**
- * "On the home network" (Section 4.4): phone on Wi-Fi AND the controller answers GET /api/status within 1.5 s.
- * SSIDs are not used (iOS hides them). Results are cached for 10 s.
- */
-export const HOME_CHECK_CACHE_MS = 10_000;
-
-export function createHomeNetworkChecker(now: () => number = Date.now) {
-  let cache: { key: string; at: number; ok: boolean } | null = null;
-  return async function check(onWifi: boolean, device: LocalDevice | null, key: string): Promise<boolean> {
-    if (!onWifi || !device) return false;
-    if (cache && cache.key === key && now() - cache.at < HOME_CHECK_CACHE_MS) return cache.ok;
-    let ok = false;
-    try { await device.status(); ok = true; } catch { ok = false; }
-    cache = { key, at: now(), ok };
-    return ok;
-  };
+  constructor(message = 'The controller did not answer over Bluetooth.') { super(message); }
 }
 
 /** Plain-language text for a device refusal reason. */
@@ -123,10 +64,26 @@ export function refusalText(reason: string): string {
     daily_limit: "This dose would go over today's chlorine limit.",
     skipped_tank_empty: 'That tank is empty.',
     skipped_sensor_fault: 'A sensor reported a fault.',
-    not_on_home_network: 'Manual doses only work on your home Wi-Fi.',
-    bad_signature: 'The device did not recognise this phone. Pair it again.',
-    buffer_mismatch: 'The reading does not match that buffer. Check the probe is in the right solution.',
-    not_stable: 'The reading is still settling. Wait a few seconds and try again.',
+    not_connected: 'Not connected to the controller. Connect over Bluetooth and try again.',
+    pump_running: 'A pump is running. Wait for it to finish and try again.',
+    pump_busy: 'A pump is running. Wait for it to finish and try again.',
+    too_close_to_other_point: 'That reading is almost the same as the other buffer. Check the probe is in the right solution.',
+    sec_0_to_30: 'Run the pump for 1 to 30 seconds.',
+    // Bluetooth firmware: MDOSE
+    no_settings: 'The controller has no pool settings yet. Send them from Setup first.',
+    locked_out: 'That pump is stopped after 5 doses that did not fix the reading. Check the tank and tubing, then resume dosing.',
+    mixing: 'A pump ran less than a minute ago. Wait for the water to mix and try again.',
+    cl_sensor: 'The chlorine sensor is not giving a reading.',
+    ph_sensor: 'The pH probe is not giving a valid reading.',
+    cl_too_high: 'This dose would push chlorine above the 10 ppm safety limit.',
+    ph_too_low: 'This much acid would push pH below your target range.',
+    ml_range: 'Enter 0.5 to 250 mL.',
+    // Bluetooth firmware: CALCL
+    test_range: 'Enter a chlorine result from 0 to 10 ppm.',
+    too_far: 'Your result is more than 2 ppm from the sensor. Retest, then clean the sensor; a correction that large is not safe.',
+    firmware_one_point_only: 'This controller corrects chlorine from one test result.',
+    firmware_ph_needs_buffers: 'pH is calibrated with the two buffers on the Calibration screen.',
+    no_reply: 'The controller did not answer.',
   };
   return map[reason] ?? `The device said: ${reason}.`;
 }

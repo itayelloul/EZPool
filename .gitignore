@@ -48,3 +48,6 @@ ui-debug.log
 
 # cloud functions build output
 functions/lib/
+
+# firmware host tests
+firmware/test/build/

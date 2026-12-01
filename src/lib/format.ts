@@ -41,6 +41,7 @@ export function doseReasonText(d: Dose, fcTargetPpm: number): string {
       `${skipped} ${fmtFc(d.pendingPpm ?? 0)} of chlorine from an earlier dose is still mixing and will cover the gap.`,
     skipped_sensor_fault: () => `${skipped} A sensor reported a fault, so the device did not trust the reading.`,
     skipped_tank_empty: () => `${skipped} The ${chemName(d)} tank is empty.`,
+    manual_prime: () => `Pumped ${fmtMl(d.ml)} of ${chemName(d)}. You ran the pump from the app to fill its tube.`,
   };
   return templates[d.reason]();
 }

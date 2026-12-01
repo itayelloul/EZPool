@@ -3,12 +3,12 @@
  * alerts and daily rollups. Deterministic for a given anchor time and seed.
  */
 import { DAY, HOUR, MIN, SPEC, driftDetected, mlToGal, sensorAt } from '../../lib/formulas';
-import type { Alert, Device, DeviceSettings, Dose, OwnerTest, Reading, UserProfile } from '../types';
+import type { Alert, Device, DeviceSettings, Dose, OwnerTest, FullReading, UserProfile } from '../types';
 import { PoolSimulator, floorToStep, scriptedEvents, startOfLocalDay } from './simulator';
 
 export interface MockDb {
   device: Device;
-  readings: Reading[];
+  readings: FullReading[];
   doses: Dose[];
   alerts: Alert[];
   tests: OwnerTest[];
@@ -34,7 +34,7 @@ export function generateMockDb(deviceId: string, nowMs: number, opts: { days?: n
   const settings = { ...DEFAULT_SETTINGS, updatedAt: start };
   const sim = new PoolSimulator(scriptedEvents(nowMs), chlorineRefill, opts.seed ?? 42);
 
-  const readings: Reading[] = [];
+  const readings: FullReading[] = [];
   const doses: Dose[] = [];
   const alerts: Alert[] = [];
   const doseIdx = new Map<string, number>();

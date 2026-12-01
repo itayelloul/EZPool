@@ -324,10 +324,10 @@ export interface DoseGate {
 /** The app previews this; the Uno re-checks every rule and is the only authority. */
 export function manualChlorineGate(a: {
   fc: number; pendingPpm: number; deltaPpm: number; flowOk: boolean; lastAcidMs: number | null; nowMs: number;
-  onHomeNetwork: boolean; paused: boolean; dailyCapMl?: number; todayMl?: number; volMl?: number;
+  nearby: boolean; paused: boolean; dailyCapMl?: number; todayMl?: number; volMl?: number;
 }): DoseGate {
   const r: string[] = [];
-  if (!a.onHomeNetwork) r.push('not_on_home_network');
+  if (!a.nearby) r.push('not_connected');
   if (!a.flowOk) r.push('no_flow');
   if (a.paused) r.push('paused');
   if (a.lastAcidMs != null && a.nowMs - a.lastAcidMs < SPEC.dosingSeparationMin * MIN) r.push('within_30_min_of_acid');

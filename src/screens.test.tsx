@@ -15,6 +15,10 @@ import CalibrationScreen from './app/calibration';
 import SetupScreen from './app/setup';
 import SupplyScreen from './app/supply';
 import { createMockLocalDevice } from './net/mockLocal';
+import { createBleController } from './net/bleController';
+import { createBleLocalDevice } from './net/bleLocal';
+import { fakeFirmware } from './net/fakeFirmware';
+import { BLE_DEVICE_ID, BLE_UID, createBleSource } from './data/bleSource';
 import { router } from 'expo-router';
 
 jest.mock('expo-router', () => {
@@ -251,10 +255,10 @@ test('acceptance 5: manual dose works at home and is disabled away; the device h
   expect(screen.getByText('Dosing 100 mL of chlorine.')).toBeTruthy();
   expect(db.doses[db.doses.length - 1]).toMatchObject({ manual: true, ml: 100 });
 
-  await fireEvent(screen.getByLabelText('Simulate away from home'), 'valueChange', true);
+  await fireEvent(screen.getByLabelText('Simulate out of Bluetooth range'), 'valueChange', true);
   await settle();
   expect(mockLocal.reachable).toBe(false);
-  expect(screen.getAllByText('Only on your home Wi-Fi').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Connect over Bluetooth').length).toBeGreaterThan(0);
   await fireEvent.changeText(screen.getByLabelText('Amount (mL)'), '100');
   expect(screen.getByRole('button', { name: 'Dose chlorine' }).props.accessibilityState.disabled).toBe(true);
   // Pausing still works away from home.
@@ -324,5 +328,91 @@ describe('load errors and offline on every screen', () => {
     } finally {
       (NetInfo.useNetInfo as jest.Mock).mockReturnValue({ type: 'wifi', isConnected: true, isInternetReachable: true });
     }
+  });
+});
+
+describe('Bluetooth build', () => {
+  const controllers: { dispose(): void }[] = [];
+  afterEach(() => { controllers.splice(0).forEach(c => c.dispose()); jest.restoreAllMocks(); });
+
+  async function renderBle(ui: ReactNode) {
+    const link = fakeFirmware();
+    const controller = createBleController({ link, storage: memoryStore(), saved: null, persistDelayMs: 0 });
+    controllers.push(controller);
+    await act(async () => { await controller.connect(); });
+    const ble = { controller, local: createBleLocalDevice(controller) };
+    const utils = await render(
+      <DataProvider value={{ source: createBleSource(controller), deviceId: BLE_DEVICE_ID, uid: BLE_UID, ble }}>{ui}</DataProvider>);
+    await act(() => { link.say('DATA,2.00,7.50,77.0'); });
+    await settle();
+    return { link, controller, ...utils };
+  }
+
+  test('Setup: manual dose goes to the controller, which has the final say; priming stays separate', async () => {
+    const { link } = await renderBle(<SetupScreen />);
+    await settle();
+    expect(screen.getByText('Prime a pump')).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText('Amount (mL)'), '4');
+    expect(screen.getByText('This dose would push chlorine above the 10 ppm safety limit.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Dose chlorine' }).props.accessibilityState.disabled).toBe(true);
+
+    await fireEvent.changeText(screen.getByLabelText('Amount (mL)'), '1');
+    expect(screen.getByText(/About \+2\.2 ppm chlorine once mixed/)).toBeTruthy();
+    await pressAndSettle(screen.getByRole('button', { name: 'Dose chlorine' }));
+    expect(link.sent).toContain('MDOSE,CL,1\n');
+    expect(screen.getByText(/Dosing 1\.0 mL of chlorine/)).toBeTruthy();
+    // The pump just ran, so the next dose waits for the water to mix, as the firmware will.
+    await fireEvent.changeText(screen.getByLabelText('Amount (mL)'), '1');
+    expect(screen.getByText(/A pump ran less than a minute ago/)).toBeTruthy();
+  });
+
+  // The controller has no tanks or level sensors, so the app shows no supply estimates.
+  test('Home has no supply card', async () => {
+    await renderBle(<HomeScreen />);
+    expect(screen.getByText(/Updates every 15 s/)).toBeTruthy();
+    expect(screen.queryByText('Supply')).toBeNull();
+  });
+
+  test('Setup has no tank size', async () => {
+    await renderBle(<SetupScreen />);
+    await settle();
+    expect(screen.getByLabelText('Chlorine strength (%)')).toBeTruthy();
+    expect(screen.queryByLabelText('Chlorine tank size (gallons)')).toBeNull();
+  });
+
+  test('Supply explains there is nothing to track', async () => {
+    await renderBle(<SupplyScreen />);
+    expect(screen.getByText(/does not track chemical levels/)).toBeTruthy();
+    expect(screen.queryByText(/I refilled/)).toBeNull();
+  });
+
+  test('Setup: when the controller refuses, its reason is shown', async () => {
+    const { controller } = await renderBle(<SetupScreen />);
+    await settle();
+    // The app only sees chlorine at 2 ppm; pretend the firmware knows better and refuses.
+    jest.spyOn(controller.client, 'mdose').mockResolvedValueOnce({ t: 'err', what: 'MDOSE', reason: 'LOCKED_OUT' });
+    await fireEvent.changeText(screen.getByLabelText('Amount (mL)'), '1');
+    await pressAndSettle(screen.getByRole('button', { name: 'Dose chlorine' }));
+    expect(screen.getByText(/The device refused: That pump is stopped after 5 doses/)).toBeTruthy();
+  });
+
+  test('Add test: a chlorine result taken just now calibrates the sensor', async () => {
+    const { link } = await renderBle(<AddTestScreen />);
+    await fireEvent.changeText(screen.getByLabelText('Result (ppm)'), '2.4');
+    await fireEvent(screen.getByLabelText('Calibrate sensor to this result'), 'valueChange', true);
+    await pressAndSettle(screen.getByRole('button', { name: 'Save test' }));
+    expect(link.sent).toContain('CALCL,2.4\n');
+    expect(router.back).toHaveBeenCalled();
+  });
+
+  test('Calibration: shows the chlorine correction and can remove it', async () => {
+    jest.spyOn(RNAlert, 'alert').mockImplementation((_t, _m, buttons) => buttons?.find(b => b.style !== 'cancel')?.onPress?.());
+    const { link, controller } = await renderBle(<CalibrationScreen />);
+    await act(() => { controller.updatePhone(p => ({ ...p, fcOffsetPpm: 0.9, lastCalibrationFc: NOW })); });
+    await settle();
+    expect(screen.getByText('+0.90 ppm')).toBeTruthy();
+    await pressAndSettle(screen.getByRole('button', { name: 'Remove correction' }));
+    expect(link.sent).toContain('CLRESET\n');
+    expect(screen.getByText(/Chlorine correction removed/)).toBeTruthy();
   });
 });

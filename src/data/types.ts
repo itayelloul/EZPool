@@ -11,14 +11,14 @@ export const REASON_CODES = [
   'below_target', 'below_target_pending_considered', 'preemptive_rain', 'preemptive_heat', 'preemptive_uv',
   'ph_high_correction', 'manual_owner', 'skipped_no_flow', 'skipped_30min_gap', 'skipped_would_exceed_fc_10',
   'skipped_ph_out_of_band', 'skipped_daily_limit', 'skipped_paused', 'skipped_pending_dose_covers',
-  'skipped_sensor_fault', 'skipped_tank_empty',
+  'skipped_sensor_fault', 'skipped_tank_empty', 'manual_prime',
 ] as const;
 export type ReasonCode = (typeof REASON_CODES)[number];
 
 export const ALERT_KEYS = [
   'tank_low_chlorine', 'tank_low_acid', 'fc_out_of_range', 'ph_out_of_range', 'flow_lost', 'algae_overnight_drop',
   'sensor_drift_fc', 'sensor_drift_ph', 'ph_probe_replace', 'device_offline', 'dose_no_response',
-  'fc_overdose_blocked', 'sensor_fault_fc', 'sensor_fault_ph',
+  'fc_overdose_blocked', 'sensor_fault_fc', 'sensor_fault_ph', 'sensor_fault_temp', 'no_settings',
 ] as const;
 export type AlertKey = (typeof ALERT_KEYS)[number];
 
@@ -50,6 +50,9 @@ export interface DeviceSettings {
   pumpGpm?: number;
   /** Chlorine bin size (BOM 15 gal vs spec 12.5 gal, open question 10). */
   capacityGal?: number;
+  /** Chemical strengths the Bluetooth firmware doses with (% on the label). */
+  clPct?: number;
+  acidPct?: number;
   updatedAt: number;
 }
 
@@ -68,8 +71,13 @@ export interface DeviceStatus {
   binTempF?: number;
   lastCalibrationPh?: number;
   lastCalibrationFc?: number;
+  /** Bluetooth controller: offset added to every chlorine reading, from the owner's test kit. */
+  fcOffsetPpm?: number;
   /** Device-written explanation of a forecast-based adjustment (Section 6.16). The app only renders it. */
   forecastNote?: string;
+  /** Bluetooth controller only: the firmware has pool settings saved, and its temperature sensor reads. */
+  settingsOnDevice?: boolean;
+  tempSensorOk?: boolean;
 }
 
 export interface TankSupply {
@@ -89,17 +97,21 @@ export interface Device {
   probe: { phInstalled: number; fcInstalled?: number };
 }
 
+/** fc, ph and tempF are null when that sensor sent no value (the Bluetooth firmware's "NA"). */
 export interface Reading {
   id: string;
   sampleTs: number;
-  fc: number;
-  ph: number;
-  tempF: number;
+  fc: number | null;
+  ph: number | null;
+  tempF: number | null;
   flowOk: boolean;
   receivedTs?: number;
   fcRaw?: number;
   phV?: number;
 }
+
+/** A reading with every sensor present (the simulator always produces these). */
+export type FullReading = Reading & { fc: number; ph: number; tempF: number };
 
 export type DoseStatus = 'done' | 'skipped';
 

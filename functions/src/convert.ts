@@ -1,7 +1,7 @@
 /** Firestore <-> engine conversion. Firestore stores Timestamps; the engine and app logic use UTC milliseconds. */
 import { Timestamp } from 'firebase-admin/firestore';
 import { SPEC } from './shared/formulas';
-import type { DeviceSettings, DeviceStatus, Dose, Reading } from './shared/types';
+import type { DeviceSettings, DeviceStatus, Dose, FullReading } from './shared/types';
 
 export function toMs(v: unknown): number {
   if (typeof v === 'number') return v;
@@ -15,7 +15,8 @@ export const ts = (ms: number) => Timestamp.fromMillis(ms);
 
 type Data = Record<string, unknown>;
 
-export const toReading = (id: string, d: Data): Reading => ({
+/** The Wi-Fi firmware writes every value on every reading (docs/cloud-interface.md 2.1). */
+export const toReading = (id: string, d: Data): FullReading => ({
   id, sampleTs: toMs(d.sampleTs), fc: Number(d.fc), ph: Number(d.ph), tempF: Number(d.tempF), flowOk: d.flowOk !== false,
 });
 

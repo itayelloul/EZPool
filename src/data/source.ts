@@ -1,7 +1,7 @@
 /**
  * The app's only path to data. Implemented by the mock store (Phase 1) and by Firestore (Phase 5).
- * There is deliberately no dose or calibration command here: those go only to the controller over the
- * home network (src/net/local.ts, Section 4.4). See Build Plan constraint 1.
+ * There is deliberately no dose or calibration command here: those go only straight to the controller while the phone
+ * is connected to it over Bluetooth (src/net/local.ts). See Build Plan constraint 1.
  */
 import type {
   Alert, Chem, DailyRollup, Device, DeviceSettings, Dose, OwnerTest, Reading, UserProfile,

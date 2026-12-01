@@ -12,7 +12,7 @@ import {
   DAY, HOUR, MIN, SPEC, acidDoseMl, algaeWarning, chlorineDoseMl, chlorineStrengthAfterDays, defaultPumpGpm,
   mixingTimeMin, planChlorineDeltaPpm,
 } from '../../lib/formulas';
-import type { Alert, Dose, DeviceSettings, ReasonCode, Reading } from '../types';
+import type { Alert, Dose, DeviceSettings, ReasonCode, FullReading } from '../types';
 
 const STEP = SPEC.sampleIntervalMin * MIN;
 const PUMP_OFF_UNTIL_HOUR = 6; // pool pump scheduled off from midnight to 06:00 local
@@ -47,7 +47,7 @@ export function scriptedEvents(anchorMs: number): SimEvents {
   };
 }
 
-export interface StepOutput { reading: Reading | null; doses: Dose[]; alerts: Alert[]; doseUpdates: Dose[] }
+export interface StepOutput { reading: FullReading | null; doses: Dose[]; alerts: Alert[]; doseUpdates: Dose[] }
 
 export class PoolSimulator {
   private rand: () => number;
@@ -60,7 +60,7 @@ export class PoolSimulator {
   private lastAcidMs: number | null = null;
   private acidDue = false;
   private lastSkipLog = new Map<ReasonCode, number>();
-  private lastReading: Reading | null = null;
+  private lastReading: FullReading | null = null;
   private inOutage = false;
   private awaitingAfter: Dose[] = [];
   private dayKey = 0;
@@ -124,7 +124,7 @@ export class PoolSimulator {
 
     if (!flow) return out; // no valid readings without flow
 
-    const reading: Reading = {
+    const reading: FullReading = {
       id: String(tMs), sampleTs: tMs, receivedTs: tMs + 4_200, flowOk: true,
       fc: round(Math.max(0, this.fc + this.noise(0.05)), 2),
       ph: round(this.ph + this.noise(0.02), 2),
@@ -220,14 +220,14 @@ export class PoolSimulator {
     return out;
   }
 
-  private done(tMs: number, chem: Dose['chem'], ml: number, reason: ReasonCode, r: Reading, pending?: number): Dose {
+  private done(tMs: number, chem: Dose['chem'], ml: number, reason: ReasonCode, r: FullReading, pending?: number): Dose {
     return {
       id: this.id('dose', tMs), ts: tMs, chem, ml: round(ml, 0), status: 'done', reason, manual: false,
       fcBefore: r.fc, phBefore: r.ph, ...(pending ? { pendingPpm: round(pending, 2) } : {}),
     };
   }
 
-  private skip(tMs: number, chem: Dose['chem'], reason: ReasonCode, r?: Reading): Dose {
+  private skip(tMs: number, chem: Dose['chem'], reason: ReasonCode, r?: FullReading): Dose {
     return {
       id: this.id('dose', tMs), ts: tMs, chem, ml: 0, status: 'skipped', reason, manual: false,
       ...(r ? { fcBefore: r.fc, phBefore: r.ph } : {}),
@@ -235,7 +235,7 @@ export class PoolSimulator {
     };
   }
 
-  private skipThrottled(tMs: number, chem: Dose['chem'], reason: ReasonCode, r: Reading): Dose | null {
+  private skipThrottled(tMs: number, chem: Dose['chem'], reason: ReasonCode, r: FullReading): Dose | null {
     const last = this.lastSkipLog.get(reason);
     if (last != null && tMs - last < SKIP_LOG_EVERY) return null;
     this.lastSkipLog.set(reason, tMs);

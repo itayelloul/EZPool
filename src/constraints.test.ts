@@ -13,18 +13,14 @@ const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: tru
 const files = [...walk(path.join(ROOT, 'src')), path.join(ROOT, 'firestore.rules')]
   .filter(f => !f.endsWith('.test.ts'));
 const read = (f: string) => fs.readFileSync(f, 'utf8');
-/** The only files allowed to handle a location: the home-network client and the form that feeds it. */
-const LOCAL_CLIENT = path.join(ROOT, 'src', 'net', 'local.ts');
-const LOCATION_FORM = path.join(ROOT, 'src', 'components', 'DeviceLocationForm.tsx');
-const LOCATION_ALLOWED = [LOCAL_CLIENT, LOCATION_FORM];
 
 test('no pull-to-refresh or refresh controls (constraint 4)', () => {
   for (const f of files) expect([f, /RefreshControl|refreshControl|onRefresh/.test(read(f))]).toEqual([f, false]);
 });
 
-test('no location fields outside the home-network client (constraint 3)', () => {
+test('no location fields anywhere in the app (constraint 3)', () => {
   const pattern = /\b(latitude|longitude|lat|lon|lng|address|coords|geolocation|expo-location)\b\s*[:?'"]/;
-  for (const f of files.filter(x => !LOCATION_ALLOWED.includes(x))) expect([f, pattern.test(read(f))]).toEqual([f, false]);
+  for (const f of files) expect([f, pattern.test(read(f))]).toEqual([f, false]);
 });
 
 test('no remote dose or calibration command path (constraint 1)', () => {
@@ -33,9 +29,6 @@ test('no remote dose or calibration command path (constraint 1)', () => {
   expect(read(path.join(ROOT, 'firestore.rules'))).not.toMatch(/match \/(commands|requests|manualDoses)/);
 });
 
-test('the location form cannot persist or sync what it is given (constraint 3)', () => {
-  const src = read(LOCATION_FORM);
-  const imports = [...src.matchAll(/from '([^']+)'/g)].map(m => m[1]);
-  expect(imports.filter(i => /data\/|hooks\/|storage|secure-store|firebase|instrumentation|cache/i.test(i))).toEqual([]);
-  expect(read(LOCAL_CLIENT)).toMatch(/setLocation: async \(lat, lon\) => result\(await call\('POST', '\/api\/location'/);
+test('the app never talks to the controller over the network: only over Bluetooth (constraint 8)', () => {
+  for (const f of files) expect([f, /http:\/\/|X-EZ-Sig/.test(read(f))]).toEqual([f, false]);
 });

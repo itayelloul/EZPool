@@ -1,139 +1,92 @@
-# EZ Pool firmware interface (draft for review)
+# EZ Pool firmware interface (Bluetooth)
 
-What the app and Cloud Functions expect from the controller (Uno + ESP8266). Everything marked **PROPOSED** needs the
-firmware owner's agreement before the Nov 16–19 integrated test. Field names match `src/data/types.ts`.
+The contract between the app and the controller: an Arduino Uno running `firmware/ez_pool_final/ez_pool_final.ino`,
+talking to the phone through an HM-10 Bluetooth LE module. There is no Wi-Fi and no cloud. The full message list is
+the comment at the top of the sketch; this page explains how the app uses it.
 
 Ground rules (Build Plan Section 2):
 
-- The device makes every dosing decision and enforces every safety rule. Nothing from the cloud can make it dose.
-- Manual doses, calibration and the weather location reach the device only over the home LAN API (Section 3 below).
-- The pool location never goes to Firestore.
+- The controller makes every dosing decision and enforces every safety rule. The app shows what it did and why.
+- Manual doses and calibration only work while the phone is connected over Bluetooth, so the owner has to be within
+  about 10 m of the controller. Nothing can dose remotely.
+- Dosing never depends on the app. The Uno keeps reading and dosing with the phone away.
+- No location exists anywhere.
 
-## 1. Identity
+## 1. Link
 
-At pairing, the device gets its own Firebase Auth account with a custom claim `deviceId`. The security rules let that
-account write `devices/{deviceId}.status` and `fwVersion`, create `readings` and `doses`, update a dose's
-`fcAfter` and `phAfter`, and read `settings`. It can write nothing else.
+- HM-10 service `FFE0`, characteristic `FFE1` (notify, and write with or without response). 9600 baud on the Uno side.
+- One text message per line. The Uno ends lines with `\r\n`; the app ends commands with `\n`. The app writes in
+  20-byte chunks and joins notifications into lines (`src/net/firmwareProtocol.ts`, `LineBuffer`).
+- The app finds the module by name (HMSoft, BT05, DSD, HM-10, JDY, MLT, EZ Pool) or by the `FFE0` service, remembers
+  it, and reconnects on its own (`src/net/bleLink.ts`, `src/net/bleController.ts`).
+- Bluetooth bytes can be lost while the Uno polls the chlorine sensor, so the app ignores any malformed line and resends
+  commands that are safe to repeat (table below).
 
-## 2. Firestore writes
+## 2. Commands
 
-All times are Firestore Timestamps (UTC). If the Firestore SDK is too heavy for the ESP8266, use the REST API with a
-batched write.
+| command | reply | app | resent if no reply? |
+|---|---|---|---|
+| `GET` | `CFG,...` or `ERR,GET,NO_SETTINGS` | on every connect | yes |
+| `SET,<gal>,<cl%>,<acid%>,<clMin>,<clMax>,<phMin>,<phMax>` | `OK,SET,...` or `ERR,SET,<reason>` | Setup → Save | yes (firmware asks for it) |
+| `STOP` / `START` | `OK,STOP` / `OK,START` | Pause dosing; Resume (also clears lockouts) | yes |
+| `MDOSE,<CL\|ACID>,<mL>` | `MDOSE,<chem>,<mL>,<sec>` or `ERR,MDOSE,<reason>` | Setup → Manual dose | **no**: a lost reply does not mean the dose did not run |
+| `PRIME,<CL\|ACID>,<sec>` | `PRIME,<chem>,<mL>,<sec>` or `ERR,PRIME,<reason>` | Setup → Prime a pump | no |
+| `CAL7` / `CAL4` | `CAL,OK,<7\|4>,<mV>`, maybe after `CAL,WARN,...`, or `ERR,CAL,<reason>` | Calibration → pH | no |
+| `CALCL,<ppm>` | `CALCL,OK,<offset>` or `ERR,CALCL,<reason>` | Add test → Calibrate sensor (chlorine) | yes (same answer twice) |
+| `CLRESET` | `CALCL,RESET` | Calibration → Remove correction | yes |
 
-### 2.1 Reading: `devices/{id}/readings/{sampleTsMillis}`, every 15 min while flow is detected
+`PHRESET`, `ATC1`/`ATC0` and `PING` exist in the firmware but the app does not use them yet.
 
-| field | type | notes |
-|---|---|---|
-| `sampleTs` | Timestamp | when the sensors were read |
-| `fc` | number | ppm, 2 decimals |
-| `ph` | number | 2 decimals |
-| `tempF` | number | °F, 1 decimal |
-| `flowOk` | bool | always true for a valid reading |
-| `fcRaw` | number, optional | SEN0712 value before slope/offset |
-| `phV` | number, optional | probe mV at the ADC |
+## 3. Manual dose (MDOSE)
 
-No other keys are allowed (the rules reject them). `onReading` adds `receivedTs`.
+The Uno runs the same checks as an automatic dose and refuses with the first that fails:
 
-### 2.2 Heartbeat: `devices/{id}.status`, every 15 min, **even when the pump is off** (PROPOSED)
-
-The app marks updates as "delayed" after 30 min without a heartbeat and the device as "offline" after 60 min. Without a
-heartbeat during the normal overnight pump-off, the device would look like it's down every night.
-
-| field | type |
+| reason | meaning |
 |---|---|
-| `lastSeen` | Timestamp |
-| `flowOk` | bool |
-| `rssi` | number (dBm) |
-| `lanIp` | string, for the LAN API |
-| `dosingState` | `running`, `paused` or `blocked` |
-| `chlorineLow`, `acidLow` | bool, the low-limit switches |
-| `fcSensorOk`, `phSensorOk` | bool |
-| `binTempF` | number, optional |
-| `lastCalibrationPh`, `lastCalibrationFc` | Timestamp, optional |
-| `forecastNote` | string, optional: plain-English reason for a forecast adjustment, shown on Home |
+| `NO_SETTINGS` | the app has not sent pool settings |
+| `PAUSED` | dosing is paused |
+| `LOCKED_OUT` | that pump stopped after 5 doses that did not fix the reading; START clears it |
+| `PUMP_BUSY` | a pump is running |
+| `MIXING` | a pump (any kind, including a prime) finished less than `MIX_WAIT_MS` (60 s in the demo) ago |
+| `CL_SENSOR` / `PH_SENSOR` | no valid reading for that chemical |
+| `CL_TOO_HIGH` | chlorine + the dose's rise would pass 10 ppm |
+| `PH_TOO_LOW` | pH − the dose's drop would fall below the bottom of the pH range |
+| `ML_RANGE` | outside 0.5–250 mL |
 
-When a low switch trips, the server sets the supply estimate to the reserve. The device needs to do nothing extra.
+A manual dose does not count toward the 5-dose lockout, and automatic dosing waits for two new out-of-range readings
+after it. The app previews the checks it can see (`previewBleManualDose` in `src/lib/manualDose.ts`) to grey out the
+button and explain why, but the Uno's answer is final.
 
-### 2.3 Dose decision: `devices/{id}/doses/{auto id}`, every dose and every skipped dose
+## 4. Chlorine calibration (CALCL)
 
-| field | type | notes |
-|---|---|---|
-| `ts` | Timestamp | |
-| `chem` | `chlorine` or `acid` | |
-| `ml` | number | volume pumped, 1 mL; 0 for a skip |
-| `status` | `done` or `skipped` | |
-| `reason` | reason code | list below |
-| `fcBefore`, `phBefore` | number | the reading the decision used |
-| `pendingPpm` | number, optional | chlorine still mixing (Section 6.4), for `below_target_pending_considered` and `skipped_pending_dose_covers` |
-| `gapMin` | number, optional | minutes since the other chemical, for `skipped_30min_gap` |
-| `forecastNote` | string, optional | for `preemptive_*` |
-| `manual` | bool | true only for a LAN manual dose |
-| `fcAfter`, `phAfter` | number | written about 30 min later by updating the same document |
+The SEN0712 is calibrated at the factory. To correct drift, the owner tests the water with a DPD kit or photometer and
+adds the result in the app. The Uno stores `offset = result − raw sensor reading` in EEPROM and adds it to every
+chlorine reading, including the ones it doses from. It refuses a result outside 0–10 ppm (`TEST_RANGE`), when the
+sensor has no reading (`CL_SENSOR`), or when the correction would be over 2 ppm (`TOO_FAR`: clean or replace the
+sensor). Corrected readings never go below 0.
 
-Reason codes: `below_target`, `below_target_pending_considered`, `preemptive_rain`, `preemptive_heat`, `preemptive_uv`,
-`ph_high_correction`, `manual_owner`, `skipped_no_flow`, `skipped_30min_gap`, `skipped_would_exceed_fc_10`,
-`skipped_ph_out_of_band`, `skipped_daily_limit`, `skipped_paused`, `skipped_pending_dose_covers`,
-`skipped_sensor_fault`, `skipped_tank_empty`.
+The offset is kept in the Uno rather than written to the sensor's own registers (1010H–1013H), because DFRobot does not
+document how those combine or whether they survive a power cut.
 
-Please throttle repeated skips. The mock writes at most one skip row per reason every 3 h; otherwise every 15 min check
-adds a row.
+The app only allows a test taken "just now", because the Uno corrects against its current reading. The Uno does not
+report the offset, so the app shows the last one this phone set.
 
-### 2.4 Settings: listen to `devices/{id}.settings`, store in EEPROM
+## 5. pH calibration (CAL7 / CAL4)
 
-Fields: `poolGal`, `surface`, `fcTargetPpm`, `phTargetLow`, `phTargetHigh`, `dailyChlorineLimitMl`, `pausedDosing`,
-`pumpGpm` (optional; use `poolGal / 480` if absent), `capacityGal`. `pausedDosing` can change from anywhere, so the
-device should act on it within one check.
+The app pauses dosing (`STOP`), asks the owner to rinse the probe and place it in each buffer, and sends `CAL7` then
+`CAL4`. Each point is saved on the Uno as soon as it is captured. Save or Cancel sends `START`, unless dosing was already
+paused. Temperature compensation (`ATC`) is on by default and uses the DS18B20.
 
-## 3. LAN API (ESP8266 HTTP server), PROPOSED
+## 6. What the app keeps
 
-### 3.1 Request signing
+The Uno sends `DATA` every 15 s and `DOSE` / `MDOSE` / `PRIME` / `ALERT` / `CLEAR` as they happen, but stores no
+history. The app keeps the last 24 h it received, plus the owner's tests, refill dates and alert history, on the phone.
+Time away from the controller has no data.
 
-Every request carries two headers:
+## 7. Testing
 
-- `X-EZ-Ts`: Unix time in ms
-- `X-EZ-Sig`: lowercase hex of `HMAC-SHA256(secret, canonical)`
-
-The canonical string is `"<X-EZ-Ts>\n<METHOD> <path>\n<raw body>"`, with an empty body for GET. The secret is
-per-device and set at pairing. Including method and path stops a captured signature from being replayed against a
-different endpoint; this is an addition to Section 4.4's "timestamp + body".
-
-The device rejects a request with **401** if:
-
-- the signature is wrong,
-- `X-EZ-Ts` is more than 30 s from its NTP clock, or
-- `X-EZ-Ts` is less than or equal to the last accepted timestamp (replay).
-
-Every POST reply is JSON:
-`{ "accepted": bool, "reasons": [string], "message"?: string, ...step data }`. Refusal reasons use the dose reason
-codes where they fit (`skipped_no_flow`, `skipped_paused`, `skipped_30min_gap`, `skipped_would_exceed_fc_10`,
-`skipped_daily_limit`, `skipped_tank_empty`, `skipped_sensor_fault`). Calibration adds `buffer_mismatch`,
-`not_stable`, `wrong_step` and `calibration_incomplete`.
-
-### 3.2 Endpoints
-
-| endpoint | body | reply |
-|---|---|---|
-| `GET /api/status` | none | `{ fc, ph, phMv, tempF, flowOk, dosingState, phCalStep }`, answered within 1.5 s (the app's home-network check) |
-| `POST /api/dose` | `{ chem, ml }` | Re-checks flow, pause, 30 min gap, 10 ppm limit (with pending chlorine), daily cap and pH band, then doses and writes a `doses` row with `manual: true`, `reason: manual_owner` |
-| `POST /api/cal/ph` | `{ step: "enter" }` | Starts calibration and pauses dosing until `save` or `cancel` |
-| | `{ step: "buffer7" }`, then `{ step: "buffer7", capture: true }` | The first call says the probe is in buffer 7. The capture call returns `{ v7 }` only if the voltage is in the 1322–1678 mV window and stable (under 5 mV over 10 s); otherwise it refuses with `buffer_mismatch` or `not_stable` |
-| | `{ step: "buffer4" }`, then `{ step: "buffer4", capture: true }` | Same, 1854–2210 mV, returns `{ v4 }` |
-| | `{ step: "save" }` | Stores the slope and intercept (DFRobot_PH), sets `status.lastCalibrationPh`, and returns `{ v7, v4 }` |
-| | `{ step: "cancel" }` | Discards and resumes dosing. The app also sends this when the owner leaves the screen mid-wizard |
-| | `{ step: "onepoint", test }` | Offset-only correction from an owner pH test (Add Test toggle) |
-| `POST /api/cal/fc` | `{ mode: "onepoint", test }` | Keep slope `m`, set offset `o += test - reading`, write registers 1010H–1013H, return `{ m, o }` |
-| | `{ mode: "twopoint", c0, c2 }` | Reserved; the wireframe has no zero-chlorine step yet |
-| `POST /api/location` | `{ lat, lon }` | Stored on the device only, for its own forecast lookups. Never forwarded |
-
-## 4. Open questions for the firmware owner
-
-1. Confirm the 15 min heartbeat during pump-off, and the 30 min (delayed) and 60 min (offline) thresholds.
-2. Can the device tell a scheduled pump stop from a failure? If it can, add `status.flowStopScheduled: bool` so the
-   flow-loss alert fires only for unexpected stops. Today it's a warning that quiet hours can hold.
-3. SEN0712 correction order (`m·raw + o` or another order), and whether the registers survive a power cycle. The
-   plan's suggestion is to re-write them from EEPROM at boot.
-4. How the per-device secret gets onto the device and the phone at pairing. For the demo it can be a constant plus
-   `EXPO_PUBLIC_DEV_DEVICE_SECRET` in a dev build.
-5. Does the ESP8266 keep NTP time well enough for the 30 s signature window?
-6. Forecast thresholds and adjustment sizes for `preemptive_*` (not in the report; the app shows only `forecastNote`).
-7. pH temperature compensation: in or out? Report Section 3.4 and FR7 still say it exists.
+- `npm run test:firmware` compiles the real sketch for this computer against simulated sensors, pumps, EEPROM and
+  Bluetooth (`firmware/test/`), and checks MDOSE, CALCL, the EEPROM upgrade and automatic dosing.
+- `npm run build:firmware` compiles it for the Uno (needs `arduino-cli` with the `arduino:avr` core and the OneWire and
+  DallasTemperature libraries).
+- `npm test` covers the app side against a fake controller (`src/net/fakeFirmware.ts`).

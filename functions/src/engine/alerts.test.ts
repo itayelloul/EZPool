@@ -1,5 +1,5 @@
 import { DAY, HOUR, MIN } from '../shared/formulas';
-import type { DeviceSettings, DeviceStatus, Reading } from '../shared/types';
+import type { DeviceSettings, DeviceStatus, FullReading } from '../shared/types';
 import {
   evaluateProbe, lowSwitchCorrectionMl, evaluateDose, evaluateReading, evaluateStale, evaluateStatus, evaluateTest, expiredEventAlerts, minuteOfDayInTz,
   notifyPlan, quietSummary, type NotifyPrefs,
@@ -9,7 +9,7 @@ const settings: DeviceSettings = {
   poolGal: 15000, surface: 'plaster', fcTargetPpm: 2, phTargetLow: 7.2, phTargetHigh: 7.8,
   dailyChlorineLimitMl: 4000, pausedDosing: false, updatedAt: 0,
 };
-const r = (t: number, fc: number, ph = 7.5, flowOk = true): Reading => ({ id: String(t), sampleTs: t, fc, ph, tempF: 82, flowOk });
+const r = (t: number, fc: number, ph = 7.5, flowOk = true): FullReading => ({ id: String(t), sampleTs: t, fc, ph, tempF: 82, flowOk });
 const keys = (a: { raise: { key: string }[] }) => a.raise.map(x => x.key);
 
 describe('readings', () => {

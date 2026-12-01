@@ -3,7 +3,7 @@
  * readings; 1 y plots daily rollups. Gaps (pump off, outages) break the line rather than being interpolated.
  */
 import { HOUR, TREND_RANGES, downsample, timeInRange } from './formulas';
-import { rollupNoonMs, rollupTimeInRange } from './rollups';
+import { rollupNoonMs, rollupTimeInRange, withChemistry } from './rollups';
 import type { DailyRollup, Dose, OwnerTest, Reading } from '../data/types';
 
 export type RangeKey = keyof typeof TREND_RANGES;
@@ -28,7 +28,7 @@ function withGaps(points: { tMs: number; v: number }[], maxGapMs: number): Chart
 }
 
 export function seriesFromReadings(readings: Reading[], metric: Metric, range: RangeKey): ChartPoint[] {
-  const raw = readings.map(r => ({ tMs: r.sampleTs, v: r[metric] }));
+  const raw = readings.flatMap(r => { const v = r[metric]; return v == null ? [] : [{ tMs: r.sampleTs, v }]; });
   const { bucketMs } = TREND_RANGES[range];
   const pts = range === '24h' ? raw : downsample(raw, bucketMs).map(b => ({ tMs: b.tMs + bucketMs / 2, v: b.avg }));
   return withGaps(pts, Math.max(MAX_GAP_MS, bucketMs * 1.5));
@@ -56,7 +56,7 @@ export function markers(doses: Dose[], tests: OwnerTest[], metric: Metric, fromM
 
 /** Share of samples in range for the window: raw readings for short views, rollups for 30 d and 1 y. */
 export function windowTimeInRange(range: RangeKey, readings: Reading[], rollups: DailyRollup[], fcTarget: number): number {
-  return range === '30d' || range === '1y' ? rollupTimeInRange(rollups) : timeInRange(readings, fcTarget);
+  return range === '30d' || range === '1y' ? rollupTimeInRange(rollups) : timeInRange(withChemistry(readings), fcTarget);
 }
 
 /** y-axis domain that always shows the target band, padded so the line never touches the edges. */

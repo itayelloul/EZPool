@@ -8,13 +8,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "edu.gatech.ezpool",
-      "infoPlist": {
-        "NSLocalNetworkUsageDescription": "EZ Pool talks to your pool controller on your home Wi-Fi for manual doses and sensor calibration.",
-        "NSAppTransportSecurity": {
-          "NSAllowsLocalNetworking": true
-        }
-      }
+      "bundleIdentifier": "edu.gatech.ezpool"
     },
     "android": {
       "adaptiveIcon": {
@@ -32,15 +26,15 @@
     "plugins": [
       "expo-router",
       "expo-font",
-      "expo-secure-store",
       [
-        "expo-build-properties",
+        "react-native-ble-plx",
         {
-          "android": {
-            "usesCleartextTraffic": true
-          }
+          "isBackgroundEnabled": false,
+          "neverForLocation": true,
+          "bluetoothAlwaysPermission": "EZ Pool uses Bluetooth to talk to your pool controller."
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "scheme": "ezpool"
   }

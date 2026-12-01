@@ -9,7 +9,7 @@ import {
   DAY, HOUR, MIN, SPEC, algaeWarning, driftDetected, fcRiseFromMl, galToL, inQuietHours, phProbeLife, sensorAt,
   shouldNotify, type Severity,
 } from '../shared/formulas';
-import type { AlertKey, DeviceSettings, DeviceStatus, Dose, OwnerTest, Reading } from '../shared/types';
+import type { AlertKey, DeviceSettings, DeviceStatus, Dose, OwnerTest, FullReading } from '../shared/types';
 
 /** Thresholds the report does not give. PROPOSED: the team confirms each one. */
 export const ALERT_RULES = {
@@ -49,7 +49,7 @@ const phOut = (ph: number, s: Pick<DeviceSettings, 'phTargetLow' | 'phTargetHigh
  * @param chlorineBetween chlorine doses done between previous[0] and this reading (algae check credit)
  */
 export function evaluateReading(
-  reading: Reading, previous: Reading[], settings: DeviceSettings, chlorineBetween: Dose[] = [],
+  reading: FullReading, previous: FullReading[], settings: DeviceSettings, chlorineBetween: Dose[] = [],
 ): AlertActions {
   const out = none();
   const recent = [reading, ...previous].slice(0, ALERT_RULES.consecutiveReadings);
@@ -150,7 +150,7 @@ export function expiredEventAlerts(active: { key: AlertKey; ts: number }[], nowM
  * @param earlierTests this owner's tests of the same kind in the escalation window, excluding this one
  */
 export function evaluateTest(
-  test: Pick<OwnerTest, 'ts' | 'kind' | 'value'>, readings: Reading[], earlierTests: Pick<OwnerTest, 'ts' | 'value' | 'sensorValueAtTest'>[],
+  test: Pick<OwnerTest, 'ts' | 'kind' | 'value'>, readings: FullReading[], earlierTests: Pick<OwnerTest, 'ts' | 'value' | 'sensorValueAtTest'>[],
 ): AlertActions & { sensor: number | null } {
   if (test.kind === 'temp') return { ...none(), sensor: null };
   const kind = test.kind;

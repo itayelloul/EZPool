@@ -78,11 +78,11 @@ test('time in range, percentile, quiet hours, SUS', () => {
   expect(f.susScore([5, 1, 5, 1, 5, 1, 5, 1, 5, 1])).toBe(100);
 });
 test('manual dose gate', () => {
-  const base = { fc: 2, pendingPpm: 0, deltaPpm: 0.5, flowOk: true, lastAcidMs: null, nowMs: 1e9, onHomeNetwork: true, paused: false };
+  const base = { fc: 2, pendingPpm: 0, deltaPpm: 0.5, flowOk: true, lastAcidMs: null, nowMs: 1e9, nearby: true, paused: false };
   expect(f.manualChlorineGate(base).allowed).toBe(true);
   expect(f.manualChlorineGate({ ...base, fc: 9.8 }).reasons).toContain('would_exceed_10_ppm');
   expect(f.manualChlorineGate({ ...base, lastAcidMs: 1e9 - 10 * f.MIN }).reasons).toContain('within_30_min_of_acid');
-  expect(f.manualChlorineGate({ ...base, onHomeNetwork: false }).allowed).toBe(false);
+  expect(f.manualChlorineGate({ ...base, nearby: false }).allowed).toBe(false);
 });
 test('downsample', () => {
   const pts = Array.from({ length: 96 }, (_, i) => ({ tMs: i * 15 * f.MIN, v: i }));

@@ -1,5 +1,6 @@
 /**
- * Mock controller LAN API over the mock data, so Add Test, Calibration and manual dose work in the demo.
+ * Mock controller over the mock data, standing in for the Bluetooth connection, so Add Test, Calibration and manual
+ * dose work in the demo.
  * It plays the firmware's part: it re-checks every safety rule before a manual dose, exactly as the device must.
  */
 import {
@@ -24,7 +25,7 @@ export function createMockLocalDevice(
   let stepAt = 0;
   const captured: { v7?: number; v4?: number } = {};
   let fcCal = { m: 1, o: 0 };
-  const latencyMs = opts.latencyMs ?? 120; // simulated LAN round trip
+  const latencyMs = opts.latencyMs ?? 120; // simulated Bluetooth round trip
   const latency = () => (latencyMs > 0 ? new Promise(r => setTimeout(r, latencyMs)) : Promise.resolve());
   const guard = async () => { await latency(); if (!reachable) throw new LocalUnreachable(); };
   const ok = (extra: Partial<LocalResult> = {}): LocalResult => ({ accepted: true, reasons: [], ...extra });
@@ -135,11 +136,6 @@ export function createMockLocalDevice(
       }
       source.deviceUpdate(m => { m.device.status.lastCalibrationFc = now(); });
       return ok({ m: fcCal.m, o: fcCal.o });
-    },
-
-    async setLocation() {
-      await guard();
-      return ok({ message: 'Saved on the device.' });
     },
   };
   return device;

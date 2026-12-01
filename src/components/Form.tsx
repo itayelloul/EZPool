@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
-import type { HomeState } from '../hooks/useHomeNetwork';
+import type { NearbyState } from '../hooks/useNearbyController';
 import { colors, font, radius, space } from '../theme';
 import { Card } from './Card';
 
@@ -53,19 +53,19 @@ export function Button({ title, onPress, kind = 'primary', disabled, busy, acces
   );
 }
 
-/** Explains why home-network-only controls are disabled (constraint 8). */
-export function HomeOnlyNotice({ state, what, onRetry }: { state: HomeState; what: string; onRetry?: () => void }) {
-  if (state === 'home') return null;
+/** Explains why controls that need the phone next to the controller are disabled (constraint 8). */
+export function NearbyOnlyNotice({ state, what, onConnect }: { state: NearbyState; what: string; onConnect?: () => void }) {
+  if (state === 'connected') return null;
   return (
     <Card>
-      <Text style={styles.noticeTitle}>{state === 'checking' ? 'Looking for your controller…' : 'Only on your home Wi-Fi'}</Text>
+      <Text style={styles.noticeTitle}>{state === 'connecting' ? 'Connecting to your controller…' : 'Connect over Bluetooth'}</Text>
       {state === 'away' && (
         <>
           <Text style={styles.body}>
-            {what} only work when this phone is on the same Wi-Fi as the controller, so nobody can dose your pool remotely.
-            Viewing data, changing settings and pausing dosing still work from anywhere.
+            {what} only work while this phone is connected to the controller over Bluetooth, within about 10 m of it, so
+            nobody can dose your pool remotely. Viewing data still works anywhere.
           </Text>
-          {onRetry && <Button title="Check again" kind="secondary" onPress={onRetry} />}
+          {onConnect && <Button title="Connect" kind="secondary" onPress={onConnect} />}
         </>
       )}
     </Card>

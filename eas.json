@@ -1,16 +1,41 @@
 {
-  "cli": { "appVersionSource": "remote" },
+  "cli": {
+    "appVersionSource": "remote"
+  },
   "build": {
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "env": { "EXPO_PUBLIC_DATA_SOURCE": "mock", "EXPO_PUBLIC_INSTRUMENT": "1" }
+      "env": {
+        "EXPO_PUBLIC_DATA_SOURCE": "mock",
+        "EXPO_PUBLIC_INSTRUMENT": "1"
+      }
+    },
+    "development-ble": {
+      "extends": "development",
+      "env": {
+        "EXPO_PUBLIC_DATA_SOURCE": "ble",
+        "EXPO_PUBLIC_INSTRUMENT": "1"
+      }
+    },
+    "preview-ble": {
+      "extends": "preview",
+      "env": {
+        "EXPO_PUBLIC_DATA_SOURCE": "ble"
+      }
     },
     "preview": {
       "distribution": "internal",
-      "env": { "EXPO_PUBLIC_DATA_SOURCE": "mock", "EXPO_PUBLIC_INSTRUMENT": "1" }
+      "env": {
+        "EXPO_PUBLIC_DATA_SOURCE": "mock",
+        "EXPO_PUBLIC_INSTRUMENT": "1"
+      }
     },
-    "production": { "autoIncrement": true }
+    "production": {
+      "autoIncrement": true
+    }
   },
-  "submit": { "production": {} }
+  "submit": {
+    "production": {}
+  }
 }

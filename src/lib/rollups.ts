@@ -47,17 +47,23 @@ export function rollupNoonMs(dateKey: string, tz: string): number {
   return guess - tzOffsetMs(guess, tz);
 }
 
+/** Values that are present (a missing sensor reports null). */
+export const present = (xs: (number | null)[]): number[] => xs.filter((x): x is number => x != null);
+/** Readings with both chemistry values, the only ones that can count toward time in range. */
+export const withChemistry = (rs: Reading[]) => rs.filter((r): r is Reading & { fc: number; ph: number } => r.fc != null && r.ph != null);
+
 export function rollupForDay(date: string, readings: Reading[], doses: Dose[], fcTargetPpm: number): DailyRollup {
-  const fc = readings.map(r => r.fc), ph = readings.map(r => r.ph);
+  const judged = withChemistry(readings);
+  const fc = present(readings.map(r => r.fc)), ph = present(readings.map(r => r.ph));
   const done = doses.filter(d => d.status === 'done');
   const avg = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : NaN);
   return {
     date,
     fcAvg: avg(fc), fcMin: fc.length ? Math.min(...fc) : NaN, fcMax: fc.length ? Math.max(...fc) : NaN,
     phAvg: avg(ph), phMin: ph.length ? Math.min(...ph) : NaN, phMax: ph.length ? Math.max(...ph) : NaN,
-    tempAvg: avg(readings.map(r => r.tempF)),
-    nReadings: readings.length,
-    nInRange: readings.length ? Math.round(timeInRange(readings, fcTargetPpm) * readings.length) : 0,
+    tempAvg: avg(present(readings.map(r => r.tempF))),
+    nReadings: judged.length,
+    nInRange: judged.length ? Math.round(timeInRange(judged, fcTargetPpm) * judged.length) : 0,
     clMl: done.filter(d => d.chem === 'chlorine').reduce((s, d) => s + d.ml, 0),
     acidMl: done.filter(d => d.chem === 'acid').reduce((s, d) => s + d.ml, 0),
     nDoses: done.length,

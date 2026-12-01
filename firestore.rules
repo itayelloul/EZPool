@@ -19,7 +19,8 @@ service cloud.firestore {
 
     function validSettings(s) {
       return s.keys().hasOnly(['poolGal', 'surface', 'fcTargetPpm', 'phTargetLow', 'phTargetHigh',
-                               'dailyChlorineLimitMl', 'pausedDosing', 'pumpGpm', 'capacityGal', 'updatedAt'])
+                               'dailyChlorineLimitMl', 'pausedDosing', 'pumpGpm', 'capacityGal', 'clPct', 'acidPct',
+                               'updatedAt'])
         && (!('poolGal' in s) || (s.poolGal is number && s.poolGal > 0 && s.poolGal <= 100000))
         && (!('fcTargetPpm' in s) || (s.fcTargetPpm is number && s.fcTargetPpm >= 0 && s.fcTargetPpm <= 10))
         && (!('pausedDosing' in s) || s.pausedDosing is bool);

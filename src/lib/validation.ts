@@ -46,5 +46,8 @@ export function validateSettings(s: Partial<DeviceSettings>): SettingsCheck {
   }
   if (s.pumpGpm != null && !(s.pumpGpm > 0 && s.pumpGpm <= 200)) errors.pumpGpm = 'Enter the pump flow in gallons per minute (1 to 200).';
   if (s.capacityGal != null && !(s.capacityGal >= 1 && s.capacityGal <= 55)) errors.capacityGal = 'Enter the chlorine tank size (1 to 55 gal).';
+  // Same limits as checkSettings() in the Bluetooth firmware, so it never refuses what this form allows.
+  if (s.clPct != null && !(s.clPct >= 0.5 && s.clPct <= 20)) errors.clPct = 'Enter the chlorine strength from the label (0.5 to 20%).';
+  if (s.acidPct != null && !(s.acidPct >= 0.5 && s.acidPct <= 40)) errors.acidPct = 'Enter the acid strength from the label (0.5 to 40%).';
   return { errors, warnings };
 }

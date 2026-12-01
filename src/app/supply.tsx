@@ -3,6 +3,7 @@ import { Card } from '../components/Card';
 import { TankCard } from '../components/TankCard';
 import type { Chem } from '../data/types';
 import { useActions, useDevice } from '../hooks/data';
+import { useBle } from '../hooks/useBle';
 import { useTank } from '../hooks/useSupply';
 import { confirmAction } from '../lib/confirm';
 import { fmtFlOz } from '../lib/format';
@@ -18,6 +19,24 @@ const SAFETY = [
 const NAMES: Record<Chem, string> = { chlorine: 'chlorine tank', acid: 'acid jug' };
 
 export default function SupplyScreen() {
+  return useBle() ? <NoTanks /> : <TankSupply />;
+}
+
+/** The Bluetooth controller has no tanks or level sensors, so the app cannot estimate supply. */
+function NoTanks() {
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <Card title="Supply">
+        <Text style={styles.body}>
+          This controller does not track chemical levels. Check your containers yourself. The dose log shows how much of each
+          chemical was pumped.
+        </Text>
+      </Card>
+    </ScrollView>
+  );
+}
+
+function TankSupply() {
   const device = useDevice();
   const chlorine = useTank('chlorine');
   const acid = useTank('acid');
