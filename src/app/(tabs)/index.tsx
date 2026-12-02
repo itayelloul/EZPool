@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AlertCard } from '../../components/AlertCard';
 import { Card } from '../../components/Card';
 import { DoseRow } from '../../components/DoseRow';
+import { Button } from '../../components/Form';
 import { Gauge } from '../../components/Gauge';
 import { Pill } from '../../components/Pill';
 import { TankCard } from '../../components/TankCard';
@@ -100,19 +101,15 @@ export default function HomeScreen() {
         <Card>
           <Text style={styles.warnText} accessibilityRole="alert">{conn.banner}</Text>
           {ble && ble.link !== 'connected' && (
-            <Pressable style={[styles.button, styles.connect]} onPress={connect} disabled={ble.link === 'connecting'}
-              accessibilityRole="button" accessibilityState={{ disabled: ble.link === 'connecting' }}>
-              <Text style={styles.buttonText}>{ble.link === 'connecting' ? 'Connecting…' : 'Connect'}</Text>
-            </Pressable>
+            <Button title={ble.link === 'connecting' ? 'Connecting…' : 'Connect'} kind="secondary" onPress={connect}
+              disabled={ble.link === 'connecting'} />
           )}
         </Card>
       )}
       {lockedOut && (
         <Card>
           <Text style={styles.warnText}>A pump is locked out. Fix the cause, then resume dosing to clear it.</Text>
-          <Pressable style={[styles.button, styles.connect]} onPress={() => send(false)} accessibilityRole="button">
-            <Text style={styles.buttonText}>Resume dosing</Text>
-          </Pressable>
+          <Button title="Resume dosing" kind="secondary" onPress={() => send(false)} />
         </Card>
       )}
       {actionError && <Card><Text style={styles.warnText} accessibilityRole="alert">{actionError}</Text></Card>}
@@ -214,7 +211,6 @@ const styles = StyleSheet.create({
   primary: { backgroundColor: colors.primary },
   primaryText: { color: colors.primaryText, fontWeight: '600', fontSize: font.body },
   buttonText: { color: colors.primary, fontWeight: '600', fontSize: font.body },
-  connect: { flex: 0, marginTop: 8 },
   footer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   link: { color: colors.primary, fontWeight: '600', fontSize: font.body },
   setupLink: { alignSelf: 'center', paddingVertical: space.sm },
